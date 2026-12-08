@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>ezbot · Telegram simulado</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#dfe6ee, #0e1621);
+        --panel: light-dark(#ffffff, #17212b);
+        --bubble-in: light-dark(#ffffff, #182533);
+        --bubble-out: light-dark(#e2f6cf, #2b5278);
+        --text: light-dark(#0f1419, #e9edf1);
+        --muted: light-dark(#667585, #8b9aab);
+        --accent: light-dark(#2a7fc9, #5eb5f7);
+        --accent-text: light-dark(#ffffff, #0e1621);
+        --kb: light-dark(rgb(255 255 255 / 0.75), rgb(255 255 255 / 0.08));
+        --kb-hover: light-dark(rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.14));
+        --border: light-dark(#d5dbe2, #233140);
+        --danger: light-dark(#d43c3c, #ff6b6b);
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        height: 100dvh;
+      }
+      .app {
+        max-width: 720px;
+        height: 100dvh;
+        margin-inline: auto;
+        display: grid;
+        grid-template-rows: auto 1fr auto auto;
+        background: var(--bg);
+        border-inline: 1px solid var(--border);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 16px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+      }
+      .avatar {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: linear-gradient(135deg, #3fa9f5, #2a7fc9);
+        color: white;
+        font-weight: 700;
+      }
+      .who {
+        flex: 1;
+        min-width: 0;
+      }
+      h1 {
+        font-size: 16px;
+        margin: 0;
+      }
+      #status {
+        margin: 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      #status.active {
+        color: var(--accent);
+      }
+      .header-link,
+      .header-btn {
+        font: inherit;
+        font-size: 13px;
+        color: var(--accent);
+        background: none;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 6px 12px;
+        text-decoration: none;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .header-link:hover,
+      .header-btn:hover {
+        border-color: var(--accent);
+      }
+      #log {
+        overflow-y: auto;
+        padding: 16px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .row {
+        display: flex;
+        flex-direction: column;
+        max-width: min(82%, 520px);
+      }
+      .row.in {
+        align-self: flex-start;
+      }
+      .row.out {
+        align-self: flex-end;
+        align-items: flex-end;
+      }
+      .row.system {
+        align-self: center;
+        max-width: 90%;
+      }
+      .bubble {
+        padding: 7px 10px 5px;
+        border-radius: 12px;
+        line-height: 1.4;
+        font-size: 15px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        box-shadow: 0 1px 1px rgb(0 0 0 / 0.08);
+      }
+      .in .bubble {
+        background: var(--bubble-in);
+        border-bottom-left-radius: 4px;
+      }
+      .out .bubble {
+        background: var(--bubble-out);
+        border-bottom-right-radius: 4px;
+      }
+      .system .bubble {
+        background: rgb(0 0 0 / 0.25);
+        color: white;
+        font-size: 13px;
+        box-shadow: none;
+      }
+      .meta {
+        display: block;
+        text-align: right;
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+      .quote {
+        border-left: 3px solid var(--accent);
+        padding-left: 8px;
+        margin-bottom: 4px;
+        font-size: 13px;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .bubble img {
+        display: block;
+        max-width: 100%;
+        max-height: 320px;
+        border-radius: 8px;
+        margin: -2px -4px 4px;
+      }
+      .bubble audio {
+        display: block;
+        width: 260px;
+        max-width: 100%;
+      }
+      .kb {
+        display: grid;
+        gap: 4px;
+        margin-top: 4px;
+      }
+      .kb-row {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
+        gap: 4px;
+      }
+      .kb button {
+        font: inherit;
+        font-size: 14px;
+        color: var(--accent);
+        background: var(--kb);
+        border: 0;
+        border-radius: 8px;
+        padding: 8px 10px;
+        cursor: pointer;
+        font-weight: 500;
+      }
+      .kb button:hover:not(:disabled) {
+        background: var(--kb-hover);
+      }
+      .kb button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      .kb button[aria-pressed="true"] {
+        outline: 2px solid var(--accent);
+      }
+      #replying {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 16px;
+        background: var(--panel);
+        border-top: 1px solid var(--border);
+        font-size: 13px;
+        color: var(--muted);
+      }
+      #replying[hidden] {
+        display: none;
+      }
+      #replying span {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        color: var(--text);
+      }
+      form {
+        display: flex;
+        align-items: flex-end;
+        gap: 6px;
+        padding: 8px 10px;
+        background: var(--panel);
+        border-top: 1px solid var(--border);
+      }
+      textarea {
+        flex: 1;
+        font: inherit;
+        font-size: 15px;
+        color: var(--text);
+        background: transparent;
+        border: 0;
+        resize: none;
+        padding: 9px 6px;
+        field-sizing: content;
+        min-height: 40px;
+        max-height: 160px;
+        outline: none;
+      }
+      .icon-btn {
+        flex: none;
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        border: 0;
+        background: none;
+        color: var(--muted);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+      }
+      .icon-btn:hover {
+        color: var(--accent);
+      }
+      .icon-btn:focus-visible,
+      .kb button:focus-visible,
+      .header-btn:focus-visible,
+      .header-link:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      #send {
+        background: var(--accent);
+        color: var(--accent-text);
+      }
+      #mic[aria-pressed="true"] {
+        background: var(--danger);
+        color: white;
+        animation: pulse 1.2s ease-in-out infinite;
+      }
+      @keyframes pulse {
+        50% {
+          opacity: 0.6;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #mic[aria-pressed="true"] {
+          animation: none;
+        }
+      }
+      .icon-btn svg {
+        width: 22px;
+        height: 22px;
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <header>
+        <div class="avatar" aria-hidden="true">e</div>
+        <div class="who">
+          <h1>ezbot</h1>
+          <p id="status">bot · Telegram simulado</p>
+        </div>
+        <a class="header-link" id="dashboard" href="http://localhost:3001" target="_blank" rel="noopener">Dashboard ↗</a>
+        <button class="header-btn" id="new-chat" type="button" title="El agente empieza sin el contexto de esta conversación; los datos del negocio se mantienen.">Nueva conversación</button>
+      </header>
+
+      <main id="log" role="log" aria-live="polite" aria-label="Conversación con el bot"></main>
+
+      <div id="replying" hidden>
+        Respondiendo a: <span></span>
+        <button class="icon-btn" type="button" id="cancel-reply" aria-label="Cancelar respuesta">✕</button>
+      </div>
+
+      <form id="composer">
+        <input type="file" id="photo-input" accept="image/*" hidden />
+        <button class="icon-btn" type="button" id="attach" aria-label="Enviar foto" title="Enviar foto (el texto escrito va como pie de foto)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+          </svg>
+        </button>
+        <label for="text" class="sr-only">Mensaje</label>
+        <textarea id="text" rows="1" placeholder="Escribe un mensaje" autocomplete="off"></textarea>
+        <button class="icon-btn" type="button" id="mic" aria-pressed="false" aria-label="Grabar nota de voz" title="Grabar nota de voz: toca para empezar y otra vez para enviar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="2" width="6" height="12" rx="3" />
+            <path d="M19 10v1a7 7 0 0 1-14 0v-1" />
+            <path d="M12 18v4" />
+          </svg>
+        </button>
+        <button class="icon-btn" type="submit" id="send" aria-label="Enviar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 2 11 13" />
+            <path d="m22 2-7 20-4-9-9-4Z" />
+          </svg>
+        </button>
+      </form>
+    </div>
+
+    <script type="module">
+      const log = document.querySelector("#log");
+      const form = document.querySelector("#composer");
+      const textarea = document.querySelector("#text");
+      const statusEl = document.querySelector("#status");
+      const replyingBar = document.querySelector("#replying");
+      const micButton = document.querySelector("#mic");
+      const photoInput = document.querySelector("#photo-input");
+      const rows = new Map(); // id del mensaje del bot -> { bubble, text, kb }
+      let replyTo = null;
+      let typingTimer = null;
+      const idleStatus = "bot · Telegram simulado";
+
+      const timeOf = (at) => new Date(at ?? Date.now()).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+      const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+      const toBottom = () => log.scrollTo({ top: log.scrollHeight });
+
+      function setStatus(text, active = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("active", active);
+      }
+
+      function addRow(kind) {
+        const stick = nearBottom();
+        const row = document.createElement("div");
+        row.className = `row ${kind}`;
+        const bubble = document.createElement("div");
+        bubble.className = "bubble";
+        row.append(bubble);
+        log.append(row);
+        if (stick) requestAnimationFrame(toBottom);
+        return { row, bubble };
+      }
+
+      function system(text) {
+        const { bubble } = addRow("system");
+        bubble.textContent = text;
+      }
+
+      function renderKeyboard(entry, keyboard) {
+        entry.kb?.remove();
+        entry.kb = null;
+        if (!keyboard?.length) return;
+        const kb = document.createElement("div");
+        kb.className = "kb";
+        for (const buttons of keyboard) {
+          const line = document.createElement("div");
+          line.className = "kb-row";
+          for (const button of buttons) {
+            const el = document.createElement("button");
+            el.type = "button";
+            el.textContent = button.text;
+            el.addEventListener("click", async () => {
+              for (const other of kb.querySelectorAll("button")) other.disabled = true;
+              el.setAttribute("aria-pressed", "true");
+              setStatus("escribiendo…", true);
+              await post("/api/press", { messageId: entry.id, data: button.callback_data });
+            });
+            line.append(el);
+          }
+          kb.append(line);
+        }
+        entry.row.append(kb);
+        entry.kb = kb;
+      }
+
+      function setBotText(entry, text) {
+        entry.text.textContent = text;
+      }
+
+      function render(event, { live = true } = {}) {
+        switch (event.type) {
+          case "bot": {
+            const { row, bubble } = addRow("in");
+            const text = document.createElement("span");
+            const meta = document.createElement("span");
+            meta.className = "meta";
+            meta.textContent = timeOf(event.at);
+            bubble.append(text, meta);
+            const entry = { id: event.id, row, bubble, text, kb: null };
+            rows.set(event.id, entry);
+            setBotText(entry, event.text);
+            renderKeyboard(entry, event.keyboard);
+            if (event.forceReply && live) startReply(event.id, event.text);
+            if (live) setStatus(idleStatus);
+            break;
+          }
+          case "edit": {
+            const entry = rows.get(event.id);
+            if (!entry) return;
+            if (event.text !== undefined) setBotText(entry, event.text);
+            renderKeyboard(entry, event.keyboard);
+            break;
+          }
+          case "user": {
+            const { bubble } = addRow("out");
+            if (event.replyTo && rows.has(event.replyTo)) {
+              const quote = document.createElement("div");
+              quote.className = "quote";
+              quote.textContent = rows.get(event.replyTo).text.textContent;
+              bubble.append(quote);
+            }
+            if (event.photo) {
+              const img = document.createElement("img");
+              img.src = event.photo;
+              img.alt = "Foto enviada";
+              img.addEventListener("load", toBottom, { once: true });
+              bubble.append(img);
+            }
+            if (event.voice) {
+              const audio = document.createElement("audio");
+              audio.controls = true;
+              audio.src = event.voice.url;
+              audio.setAttribute("aria-label", `Nota de voz de ${event.voice.duration} s`);
+              bubble.append(audio);
+            }
+            if (event.text) bubble.append(document.createTextNode(event.text));
+            const meta = document.createElement("span");
+            meta.className = "meta";
+            meta.textContent = `${timeOf(event.at)} ✓✓`;
+            bubble.append(meta);
+            break;
+          }
+          case "typing":
+            setStatus("escribiendo…", true);
+            clearTimeout(typingTimer);
+            typingTimer = setTimeout(() => setStatus(idleStatus), 6000);
+            break;
+          case "reset":
+            clear();
+            system("Nueva conversación: el agente empieza sin el contexto anterior.");
+            break;
+        }
+      }
+
+      function clear() {
+        log.replaceChildren();
+        rows.clear();
+        cancelReply();
+      }
+
+      function startReply(id, text) {
+        replyTo = id;
+        replyingBar.querySelector("span").textContent = text;
+        replyingBar.hidden = false;
+        textarea.focus();
+      }
+
+      function cancelReply() {
+        replyTo = null;
+        replyingBar.hidden = true;
+      }
+
+      async function post(path, body, headers = { "content-type": "application/json" }) {
+        try {
+          const response = await fetch(path, { method: "POST", headers, body: body instanceof Blob ? body : JSON.stringify(body) });
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? `HTTP ${response.status}`);
+        } catch (error) {
+          system(`No se pudo enviar: ${error.message}`);
+          setStatus(idleStatus);
+        }
+      }
+
+      // ---- Conexión con el simulador ----
+      const events = new EventSource("/events");
+      events.addEventListener("hello", (message) => {
+        const { dashboardUrl, history } = JSON.parse(message.data);
+        document.querySelector("#dashboard").href = dashboardUrl;
+        clear();
+        if (history.length === 0) system("Escríbele al bot como en Telegram: texto, una foto 📎 o una nota de voz 🎤.");
+        for (const event of history) render(event, { live: false });
+        requestAnimationFrame(toBottom);
+      });
+      events.addEventListener("message", (message) => render(JSON.parse(message.data)));
+      events.addEventListener("error", () => setStatus("reconectando…"));
+      events.addEventListener("open", () => setStatus(idleStatus));
+
+      // ---- Texto ----
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const text = textarea.value.trim();
+        if (!text) return;
+        const reply = replyTo;
+        textarea.value = "";
+        cancelReply();
+        setStatus("escribiendo…", true);
+        await post("/api/text", { text, replyTo: reply ?? undefined });
+      });
+      // Enter envía; Shift+Enter hace salto de línea. No envía mientras un IME está componiendo.
+      textarea.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          if (event.isComposing || event.keyCode === 229) return;
+          form.requestSubmit();
+        }
+      });
+      document.querySelector("#cancel-reply").addEventListener("click", cancelReply);
+
+      // ---- Fotos: como Telegram, se re-codifican a JPEG de tamaño razonable ----
+      document.querySelector("#attach").addEventListener("click", () => photoInput.click());
+      photoInput.addEventListener("change", async () => {
+        const file = photoInput.files?.[0];
+        photoInput.value = "";
+        if (!file) return;
+        const bitmap = await createImageBitmap(file);
+        const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+        const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
+        canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.88 });
+        const caption = textarea.value.trim();
+        textarea.value = "";
+        setStatus("escribiendo…", true);
+        const params = new URLSearchParams({ w: String(canvas.width), h: String(canvas.height), ...(caption ? { caption } : {}) });
+        await post(`/api/photo?${params}`, jpeg, { "content-type": "image/jpeg" });
+      });
+
+      // ---- Notas de voz: toca para grabar, toca otra vez para enviar; Escape cancela ----
+      let recorder = null;
+      let chunks = [];
+      let startedAt = 0;
+      let clock = null;
+      let cancelled = false;
+
+      micButton.addEventListener("click", async () => {
+        if (recorder) return recorder.stop();
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          recorder = new MediaRecorder(stream);
+          chunks = [];
+          cancelled = false;
+          recorder.addEventListener("dataavailable", (e) => e.data.size && chunks.push(e.data));
+          recorder.addEventListener("stop", async () => {
+            stream.getTracks().forEach((track) => track.stop());
+            clearInterval(clock);
+            micButton.setAttribute("aria-pressed", "false");
+            micButton.setAttribute("aria-label", "Grabar nota de voz");
+            const duration = (Date.now() - startedAt) / 1000;
+            const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+            recorder = null;
+            if (cancelled || duration < 0.6) return setStatus(idleStatus);
+            setStatus("transcribiendo…", true);
+            await post(`/api/voice?duration=${duration.toFixed(1)}`, blob, { "content-type": blob.type });
+          });
+          recorder.start();
+          startedAt = Date.now();
+          micButton.setAttribute("aria-pressed", "true");
+          micButton.setAttribute("aria-label", "Detener y enviar nota de voz");
+          clock = setInterval(() => {
+            const s = Math.floor((Date.now() - startedAt) / 1000);
+            setStatus(`grabando ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} · toca 🎤 para enviar, Esc para cancelar`, true);
+          }, 250);
+        } catch (error) {
+          system(`No se pudo usar el micrófono: ${error.message}`);
+        }
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && recorder) {
+          cancelled = true;
+          recorder.stop();
+        }
+      });
+
+      // ---- Nueva conversación ----
+      document.querySelector("#new-chat").addEventListener("click", () => post("/api/new-chat", {}));
+    </script>
+  </body>
+</html>
