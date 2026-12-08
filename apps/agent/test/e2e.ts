@@ -1,0 +1,282 @@
+/**
+ * Prueba de punta a punta del agente, sin Telegram real ni proveedor de modelos.
+ *
+ *   Telegram falso (este archivo) ──webhook──▶ agente eve compilado (.output) ──▶ Postgres
+ *            ▲                                         │
+ *            └──────── sendMessage / getFile ──────────┘
+ *
+ * - El agente corre con LLM_PROVIDER=mock: un mensaje "mock: <tool> <json>" hace que llame
+ *   esa herramienta y responda "RESULT <salida>". Así se prueba todo lo que NO es el modelo:
+ *   canal, allowlist, notas de voz (ffmpeg + API de transcripción falsa), aprobaciones con
+ *   botones, herramientas dinámicas por módulo y el núcleo de negocio.
+ * - Requiere: `pnpm db:up`, `eve build` y ffmpeg en el PATH.
+ *
+ *   pnpm --filter @eveproy/agent test:e2e
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type IncomingMessage } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { runMigrations } from "@eveproy/core/migrate";
+import pg from "pg";
+
+const AGENT_DIR = fileURLToPath(new URL("..", import.meta.url));
+const ADMIN_URL = process.env.E2E_ADMIN_URL ?? "postgres://eveproy:eveproy@localhost:5433/eveproy";
+const DB_NAME = "eveproy_e2e";
+const DB_URL = ADMIN_URL.replace(/\/[^/]+$/, `/${DB_NAME}`);
+const WORKFLOW_URL = process.env.E2E_WORKFLOW_URL ?? ADMIN_URL.replace(/\/[^/]+$/, "/workflow");
+const FAKE_PORT = Number(process.env.E2E_FAKE_PORT ?? 39180);
+const AGENT_PORT = Number(process.env.E2E_AGENT_PORT ?? 39172);
+const SECRET = "e2e-secret";
+const OWNER = 111;
+
+const work = mkdtempSync(join(tmpdir(), "eveproy-e2e-"));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const short = (s: string, n = 200) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+// ---------- Telegram Bot API + Meta ASR falsos ----------
+
+type Call = { method: string; body: any; at: number };
+const calls: Call[] = [];
+const asrRequests: { request: any; audioHead: string }[] = [];
+let asrTranscript = "";
+let messageId = 1000;
+
+execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "libopus", join(work, "voice.ogg")]);
+const voiceOgg = readFileSync(join(work, "voice.ogg"));
+
+function readBody(req: IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+  });
+}
+
+const fake = createServer(async (req, res) => {
+  const url = req.url ?? "";
+  const raw = await readBody(req);
+  if (url.startsWith("/file/bot")) {
+    res.writeHead(200, { "content-type": "audio/ogg" });
+    return res.end(voiceOgg);
+  }
+  if (url === "/asr") {
+    const form = await new Request("http://local", { method: "POST", headers: { "content-type": String(req.headers["content-type"]) }, body: new Uint8Array(raw) }).formData();
+    const audio = Buffer.from(await (form.get("audio") as Blob).arrayBuffer());
+    asrRequests.push({ request: JSON.parse(await (form.get("request") as Blob).text()), audioHead: audio.subarray(0, 4).toString("latin1") });
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ sessionId: "e2e", transcript: asrTranscript, audioDurationMs: 1000, turns: [] }));
+  }
+  const method = /^\/bot[^/]+\/(\w+)/.exec(url)?.[1] ?? url;
+  let body: any = {};
+  try {
+    body = raw.length > 0 ? JSON.parse(raw.toString()) : {};
+  } catch {
+    body = {};
+  }
+  calls.push({ method, body, at: Date.now() });
+  let result: unknown = true;
+  if (method === "getFile") result = { file_id: body.file_id, file_path: "voice/file_1.oga" };
+  if (method === "sendMessage" || method === "editMessageText") {
+    result = { message_id: ++messageId, date: Math.floor(Date.now() / 1000), chat: { id: Number(body.chat_id), type: "private" }, text: body.text };
+  }
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify({ ok: true, result }));
+});
+
+// ---------- Base de datos limpia ----------
+
+async function resetDatabase() {
+  const admin = new pg.Client({ connectionString: ADMIN_URL });
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS ${DB_NAME} WITH (FORCE)`);
+  await admin.query(`CREATE DATABASE ${DB_NAME}`);
+  await admin.end();
+  await runMigrations(DB_URL);
+}
+
+// ---------- Driver ----------
+
+let updateId = 1;
+async function post(update: object): Promise<number> {
+  const response = await fetch(`http://127.0.0.1:${AGENT_PORT}/eve/v1/telegram`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": SECRET },
+    body: JSON.stringify({ update_id: updateId++, ...update }),
+  });
+  return response.status;
+}
+function message(from: number, extra: object) {
+  return {
+    message: {
+      message_id: ++messageId,
+      date: Math.floor(Date.now() / 1000),
+      chat: { id: from, type: "private" },
+      from: { id: from, is_bot: false, first_name: "Test" },
+      ...extra,
+    },
+  };
+}
+async function waitFor(pred: (c: Call) => boolean, since: number, ms = 25_000): Promise<Call | undefined> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const hit = calls.find((c) => c.at >= since && pred(c));
+    if (hit) return hit;
+    await sleep(150);
+  }
+  return undefined;
+}
+const isReply = (c: Call) => (c.method === "sendMessage" || c.method === "editMessageText") && typeof c.body.text === "string";
+const isFinal = (c: Call) => isReply(c) && /^(RESULT|ECHO|NO_TOOL)/.test(c.body.text);
+const isApproval = (c: Call) => c.method === "sendMessage" && Boolean(c.body.reply_markup?.inline_keyboard);
+
+/** Envía un mensaje del dueño y devuelve la respuesta final del agente. */
+async function say(text: string): Promise<string> {
+  const since = Date.now();
+  await post(message(OWNER, { text }));
+  return (await waitFor(isFinal, since))?.body.text ?? "(no reply)";
+}
+
+/** Envía un mensaje cuya herramienta pide aprobación, pulsa "Approve" y devuelve el resultado. */
+async function sayAndApprove(text: string): Promise<{ prompt: string; result: string }> {
+  const since = Date.now();
+  await post(message(OWNER, { text }));
+  const ask = await waitFor((c) => isApproval(c) || isFinal(c), since);
+  const button = (ask?.body.reply_markup?.inline_keyboard as { text: string; callback_data: string }[][] | undefined)
+    ?.flat()
+    .find((b) => /approve/i.test(b.text));
+  if (!button) return { prompt: "(no approval)", result: ask?.body.text ?? "(no reply)" };
+  const approvedAt = Date.now();
+  await post({
+    callback_query: {
+      id: `cb-${approvedAt}`,
+      from: { id: OWNER, is_bot: false, first_name: "Test" },
+      chat_instance: "e2e",
+      data: button.callback_data,
+      message: { message_id: messageId, date: 0, chat: { id: OWNER, type: "private" } },
+    },
+  });
+  return { prompt: ask!.body.text, result: (await waitFor(isFinal, approvedAt))?.body.text ?? "(no reply)" };
+}
+
+const results: { name: string; ok: boolean; info: string }[] = [];
+function check(name: string, ok: boolean, info: string) {
+  results.push({ name, ok, info: short(info) });
+  console.log(`${ok ? "✔" : "✘"} ${name}${ok ? "" : `\n    ${short(info, 400)}`}`);
+}
+
+// ---------- Escenario ----------
+
+await new Promise<void>((resolve) => fake.listen(FAKE_PORT, "127.0.0.1", resolve));
+await resetDatabase();
+
+const agent = spawn(join(AGENT_DIR, "node_modules/.bin/eve"), ["start", "--host", "127.0.0.1", "--port", String(AGENT_PORT)], {
+  cwd: AGENT_DIR,
+  env: {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    DATABASE_URL: DB_URL,
+    WORKFLOW_POSTGRES_URL: WORKFLOW_URL,
+    WORKFLOW_POSTGRES_WORKER_CONCURRENCY: "10",
+    WORKFLOW_POSTGRES_MAX_POOL_SIZE: "12",
+    AGENT_WORKSPACE: join(work, "workspace"),
+    EVE_SCHEDULES_DISABLED: "1",
+    LLM_PROVIDER: "mock",
+    MODEL_API_KEY: "e2e",
+    META_ASR_URL: `http://127.0.0.1:${FAKE_PORT}/asr`,
+    TELEGRAM_BOT_TOKEN: "123:e2e",
+    TELEGRAM_WEBHOOK_SECRET_TOKEN: SECRET,
+    TELEGRAM_API_BASE_URL: `http://127.0.0.1:${FAKE_PORT}`,
+    ALLOWED_TELEGRAM_IDS: String(OWNER),
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let agentLog = "";
+agent.stdout.on("data", (d) => (agentLog += d));
+agent.stderr.on("data", (d) => (agentLog += d));
+
+try {
+  let healthy = false;
+  for (let i = 0; i < 80 && !healthy; i++) {
+    healthy = await fetch(`http://127.0.0.1:${AGENT_PORT}/eve/v1/health`).then((r) => r.ok, () => false);
+    if (!healthy) await sleep(250);
+  }
+  check("agent is healthy", healthy, agentLog.slice(-500));
+
+  // Canal
+  {
+    const since = Date.now();
+    const status = await post(message(999, { text: "hola" }));
+    const notice = await waitFor((c) => isReply(c) && /privado/.test(c.body.text), since, 8000);
+    check("unknown user gets a private-bot notice and no session", status === 200 && Boolean(notice), notice?.body.text ?? "none");
+    const badSecret = await fetch(`http://127.0.0.1:${AGENT_PORT}/eve/v1/telegram`, { method: "POST", body: "{}" });
+    check("webhook without secret is rejected", badSecret.status === 401, String(badSecret.status));
+  }
+
+  // Onboarding
+  {
+    const reply = await say('mock: list_business_templates {"locale":"es"}');
+    check("onboarding tools before setup", /hardware_store/.test(reply), reply);
+    const hidden = await say('mock: search_products {"query":"martillo"}');
+    check("module tools hidden before setup", /^NO_TOOL/.test(hidden), hidden);
+    const { prompt, result } = await sayAndApprove(
+      'mock: apply_business_template {"type":"hardware_store","locale":"es","currency":"BOB","timezone":"America/La_Paz","name":"Ferretería E2E"}',
+    );
+    check("apply_business_template asks approval in the user's language", /¿Armo "Ferretería E2E" como Ferretería en BOB \(America\/La_Paz\)\?/.test(prompt), prompt);
+    check("apply_business_template runs after approval", /"ok":true/.test(result) && /Ferretería E2E/.test(result), result);
+  }
+
+  // Personalización
+  {
+    const { prompt, result } = await sayAndApprove('mock: add_custom_field {"entity":"product","label":"Proveedor","type":"text"}');
+    check("add_custom_field asks approval", /Proveedor/.test(prompt), prompt);
+    check("add_custom_field adds the field", /"ok":true/.test(result) && /"key":"proveedor"/.test(result), result);
+  }
+
+  // Inventario → venta → finanzas
+  let variantId = "";
+  {
+    const { result } = await sayAndApprove(
+      'mock: create_products {"products":[{"name":"Martillo de uña","category":"Herramientas manuales","unit":"unidad","stock":3,"price":45,"cost":30,"minStock":2,"attributes":{"proveedor":"Ferrosur"}}]}',
+    );
+    variantId = /"variantId":"([0-9a-f-]{36})"/.exec(result)?.[1] ?? "";
+    check("create_products with a custom field", Boolean(variantId) && /Ferrosur/.test(result), result);
+    const found = await say('mock: search_products {"query":"martiyo"}');
+    check("fuzzy search tolerates typos", /Martillo de uña/.test(found), found);
+    const sold = await say(`mock: record_sale {"lines":[{"variantId":"${variantId}","quantity":2}],"paymentMethod":"Efectivo"}`);
+    check("record_sale returns the sale and a low-stock alert", /"ok":true/.test(sold) && /"lowStock":\[\{/.test(sold), sold);
+    const blocked = await say(`mock: record_sale {"lines":[{"variantId":"${variantId}","quantity":5}]}`);
+    check("sale without enough stock is blocked", /INSUFFICIENT_STOCK/.test(blocked), blocked);
+    const money = await say("mock: finance_summary {}");
+    check("the sale is recorded as income", /"income":90/.test(money), money);
+    const { result: voided } = await sayAndApprove('mock: void_sale {"last":true,"reason":"error de prueba"}');
+    check("void_sale reverses the sale", /"status":"voided"/.test(voided), voided);
+    const after = await say("mock: finance_summary {}");
+    check("voided sale leaves no income", /"income":0/.test(after), after);
+  }
+
+  // Nota de voz
+  {
+    asrTranscript = 'mock: search_products {"query":"martillo"}';
+    const since = Date.now();
+    await post(message(OWNER, { voice: { file_id: "voice-1", file_unique_id: "v1", duration: 1, mime_type: "audio/ogg" } }));
+    const reply = (await waitFor(isFinal, since))?.body.text ?? "(no reply)";
+    const asr = asrRequests.at(-1);
+    check("voice note is converted to WAV for the ASR API", asr?.audioHead === "RIFF" && asr.request.audioEncoding === "WAV", JSON.stringify(asr));
+    check("the transcript reaches the agent as the user's message", /Martillo de uña/.test(reply), reply);
+  }
+} finally {
+  agent.kill("SIGTERM");
+  await new Promise((resolve) => (agent.exitCode !== null ? resolve(null) : (agent.once("exit", resolve), setTimeout(resolve, 15_000))));
+  fake.close();
+  rmSync(work, { recursive: true, force: true });
+  const failed = results.filter((r) => !r.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+  if (failed.length > 0) {
+    const errors = agentLog.split("\n").filter((l) => /error|fail/i.test(l)).slice(0, 20);
+    if (errors.length > 0) console.log(`agent log:\n${errors.join("\n")}`);
+  }
+  process.exit(failed.length > 0 ? 1 : 0);
+}
