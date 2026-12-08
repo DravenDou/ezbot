@@ -1,0 +1,74 @@
+# Producción (Coolify u otro host con Docker Compose).
+# Coolify: SERVICE_FQDN_* asigna un dominio por servicio (puedes poner el tuyo en la UI)
+# y SERVICE_PASSWORD_POSTGRES genera la contraseña de la base de datos.
+# Fuera de Coolify, define esas variables en un archivo .env junto a este compose.
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: eveproy
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES:?}
+      POSTGRES_DB: eveproy
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eveproy -d eveproy"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  agent:
+    build:
+      context: .
+      target: agent
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - SERVICE_FQDN_AGENT_3000
+      - PORT=3000
+      # Negocio y sesiones durables del agente comparten la base (esquemas distintos).
+      - DATABASE_URL=postgres://eveproy:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/eveproy
+      - WORKFLOW_POSTGRES_URL=postgres://eveproy:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/eveproy
+      # Un negocio no necesita 50 pasos en paralelo: 10 workers + pool de 12 (Graphile pide concurrencia + 2)
+      # deja ~25 conexiones por proceso y margen bajo el límite de 100 de Postgres durante un redeploy.
+      - WORKFLOW_POSTGRES_WORKER_CONCURRENCY=${WORKFLOW_POSTGRES_WORKER_CONCURRENCY:-10}
+      - WORKFLOW_POSTGRES_MAX_POOL_SIZE=${WORKFLOW_POSTGRES_MAX_POOL_SIZE:-12}
+      # Telegram
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:?}
+      - TELEGRAM_WEBHOOK_SECRET_TOKEN=${TELEGRAM_WEBHOOK_SECRET_TOKEN:?}
+      - TELEGRAM_BOT_USERNAME=${TELEGRAM_BOT_USERNAME:-}
+      - ALLOWED_TELEGRAM_IDS=${ALLOWED_TELEGRAM_IDS:?}
+      # Modelo: meta (Muse), anthropic o gateway. Se usa el primero que tenga key.
+      - LLM_PROVIDER=${LLM_PROVIDER:-meta}
+      - LLM_MODEL=${LLM_MODEL:-}
+      - MODEL_API_KEY=${MODEL_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - AI_GATEWAY_API_KEY=${AI_GATEWAY_API_KEY:-}
+      # Transcripción de notas de voz
+      - ASR_LANGUAGES=${ASR_LANGUAGES:-Spanish,English}
+    volumes:
+      - agent-workspace:/data/workspace
+
+  dashboard:
+    build:
+      context: .
+      target: dashboard
+    restart: unless-stopped
+    depends_on:
+      # El agente aplica las migraciones al arrancar: el dashboard espera a que esté listo.
+      agent:
+        condition: service_healthy
+    environment:
+      - SERVICE_FQDN_DASHBOARD_3001
+      - PORT=3001
+      - DATABASE_URL=postgres://eveproy:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/eveproy
+      - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD:?}
+      - DASHBOARD_SESSION_SECRET=${SERVICE_PASSWORD_64_DASHBOARD:-}
+
+volumes:
+  pgdata:
+  agent-workspace:

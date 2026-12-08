@@ -1,0 +1,21 @@
+**/node_modules
+**/.next
+**/.output
+**/.eve
+**/.turbo
+**/dist
+**/coverage
+**/*.log
+**/*.tsbuildinfo
+.git
+docs
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+.vscode
+.idea
+
+# Herramientas locales de desarrollo (simulador de Telegram)
+apps/agent/dev
