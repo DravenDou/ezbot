@@ -1,0 +1,25 @@
+{
+  "name": "eveproy",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.29.0",
+  "engines": {
+    "node": "26.x"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "db:up": "docker compose -f docker-compose.dev.yml up -d",
+    "db:down": "docker compose -f docker-compose.dev.yml down",
+    "db:generate": "pnpm --filter @eveproy/core db:generate",
+    "db:migrate": "DATABASE_URL=\"${DATABASE_URL:-postgres://eveproy:eveproy@localhost:5433/eveproy}\" pnpm --filter @eveproy/core db:migrate",
+    "test:e2e": "pnpm --filter @eveproy/agent test:e2e"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "turbo": "2.11.14",
+    "typescript": "7.0.2"
+  }
+}

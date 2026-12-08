@@ -1,0 +1,8 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+allowBuilds:
+  esbuild: true
+  cbor-extract: false
+minimumReleaseAgeExclude:
+  - eve@1.10.0

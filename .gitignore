@@ -1,0 +1,32 @@
+# deps
+node_modules/
+.pnpm-store/
+
+# builds
+dist/
+.next/
+.output/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+
+# eve runtime data
+.eve/
+.workflow-data/
+
+# env
+.env
+.env.*
+!.env.example
+
+# os/editor
+.DS_Store
+.idea/
+.vscode/
+*.log
+coverage/
+
+# archivos para asistentes de IA (Next.js los regenera en next dev)
+AGENTS.md
+CLAUDE.md
+.claude/
