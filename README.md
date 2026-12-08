@@ -1,0 +1,75 @@
+# ezbot
+
+A Telegram bot that runs the stock, sales and money of a small business. You tell it what kind of business you have and it sets itself up from a template. After that you just talk to it: text, voice notes, or a photo of a supplier invoice. A web dashboard shows everything as it happens.
+
+Made with [eve](https://eve.dev) for the eve Builder Challenge.
+
+Example: "vendí 2 martillos, pagaron con QR" records the sale, takes the hammers out of stock, books the income and tells you if hammers are running low.
+
+## What's in the repo
+
+- `packages/core`: the business logic. Five modules (setup, inventory, sales, finance, activity), each with its own Postgres schema. Modules talk to each other through events that run inside the same transaction, so a sale and its income entry are saved together or not at all.
+- `apps/agent`: the eve agent. Telegram channel, tools on top of core, instructions, and an hourly schedule for the daily summary.
+- `apps/dashboard`: Next.js dashboard. Live updates come from Postgres `LISTEN/NOTIFY` over server-sent events.
+
+The agent never writes code. When you ask for a new category, field, unit or payment method, it adds it as data through a tool, and asks you to confirm first. Tools for each module only show up once that module is turned on.
+
+There are templates for a hardware store, a clothing store (with sizes and colors), business finances and personal finances.
+
+## Running it locally
+
+You need Node 26, pnpm 11, Docker and ffmpeg.
+
+```bash
+pnpm install
+pnpm db:up          # Postgres on localhost:5433
+pnpm db:migrate
+cd apps/agent && cp .env.example .env    # add MODEL_API_KEY (or an Anthropic / AI Gateway key)
+WORKFLOW_POSTGRES_URL=postgres://eveproy:eveproy@localhost:5433/workflow pnpm exec bootstrap
+```
+
+A real bot needs a public HTTPS webhook. To try it on your machine, use the Telegram simulator:
+
+```bash
+pnpm --filter @eveproy/agent sim    # http://localhost:3002
+```
+
+It starts the agent with your model key and opens a chat page where you can type, send photos, record voice notes and press the approval buttons.
+
+Dashboard:
+
+```bash
+cd apps/dashboard && cp .env.example .env.local    # set DASHBOARD_PASSWORD
+pnpm dev                                          # http://localhost:3001
+```
+
+For some data to look at, seed a demo store and point both at it:
+
+```bash
+cd apps/dashboard
+SEED_DATABASE_URL=postgres://eveproy:eveproy@localhost:5433/eveproy_demo node scripts/seed-demo.ts --reset
+DATABASE_URL=postgres://eveproy:eveproy@localhost:5433/eveproy_demo pnpm dev
+SIM_DATABASE_URL=postgres://eveproy:eveproy@localhost:5433/eveproy_demo pnpm --filter @eveproy/agent sim
+```
+
+## Deploying
+
+`docker-compose.yml` runs Postgres, the agent and the dashboard. I deploy it on Coolify as a Docker Compose resource: give the agent and the dashboard one domain each and fill in the variables from `.env.example`. On startup the agent runs the migrations and registers its Telegram webhook.
+
+Only `/eve/` on the agent needs to be public. Telegram calls are checked against the webhook secret, and people who are not in `ALLOWED_TELEGRAM_IDS` get a short notice and never reach the model.
+
+## Models
+
+Set `LLM_PROVIDER` to `meta` (default, `muse-ember-1.1`), `anthropic` or `gateway`. If that provider has no key, it uses one that does. Voice notes are transcribed with Meta's `muse-voice-transcribe-1.0`, and the AI Gateway is the fallback.
+
+## Tests
+
+```bash
+pnpm --filter @eveproy/core test          # business rules against Postgres
+pnpm --filter @eveproy/agent test:e2e     # built agent + fake Telegram + scripted model
+pnpm --filter @eveproy/agent test:live    # a full conversation with the real model
+```
+
+## License
+
+MIT
