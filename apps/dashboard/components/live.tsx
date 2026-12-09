@@ -51,7 +51,7 @@ export function LiveBadge({ labels }: { labels: { live: string; reconnecting: st
   const { status } = useLive();
   const live = status === "live";
   return (
-    <span className="inline-flex items-center gap-2 rounded-full border border-line px-3 py-1 text-xs text-ink-2" role="status" aria-live="polite">
+    <span className="inline-flex items-center gap-2 rounded-full bg-wash px-3 py-1.5 text-[13px] font-medium text-ink-2" role="status" aria-live="polite">
       <span className={`relative inline-flex size-2 rounded-full ${live ? "bg-good" : "bg-warning"}`}>
         {live ? <span className="absolute inline-flex size-full animate-ping rounded-full bg-good opacity-60 motion-reduce:hidden" /> : null}
       </span>

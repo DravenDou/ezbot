@@ -48,19 +48,19 @@ export function ActivityFeed({
   }, [events, initial]);
 
   return (
-    <section aria-labelledby="feed-title" className="flex h-full max-h-[80dvh] min-h-0 flex-col rounded-xl border border-line bg-surface lg:max-h-none">
-      <h2 id="feed-title" className="border-b border-line px-4 py-3 text-sm font-medium">
+    <section aria-labelledby="feed-title" className="flex h-full max-h-[70dvh] min-h-0 flex-col overflow-hidden rounded-[var(--radius-card)] border border-line bg-surface lg:max-h-none">
+      <h2 id="feed-title" className="border-b border-line px-4 py-4 text-base font-semibold tracking-tight sm:px-6">
         {labels.title}
       </h2>
       {merged.length === 0 ? (
-        <p className="px-4 py-6 text-sm text-ink-2">{labels.empty}</p>
+        <p className="px-4 py-6 text-[15px] text-ink-2 sm:px-6">{labels.empty}</p>
       ) : (
         <ol className="min-h-0 flex-1 divide-y divide-[var(--border)] overflow-y-auto">
           {merged.map((event) => {
             const { text, tone } = describeEvent(event.type, event.data ?? {}, locale, currency);
             const Icon = ICONS[tone];
             return (
-              <li key={event.id} className={`flex gap-3 px-4 py-2.5 text-sm ${liveIds.has(event.id) ? "flash-in" : ""}`}>
+              <li key={event.id} className={`flex gap-3 px-4 py-3 text-[15px] leading-snug sm:px-6 ${liveIds.has(event.id) ? "flash-in" : ""}`}>
                 <Icon
                   aria-hidden
                   className={`mt-0.5 size-4 shrink-0 ${tone === "warning" ? "text-warning" : tone === "sale" ? "text-series-1" : "text-ink-2"}`}
@@ -70,7 +70,7 @@ export function ActivityFeed({
                     {tone === "warning" ? <span className="sr-only">{labels.warning}: </span> : null}
                     {event.truncated ? event.type : text}
                   </p>
-                  <time dateTime={event.createdAt} className="text-xs text-ink-2">
+                  <time dateTime={event.createdAt} className="mt-0.5 block text-[13px] text-ink-2">
                     {timeAgo(event.createdAt, locale, now)}
                   </time>
                 </div>

@@ -64,9 +64,9 @@ export function TelegramLogin() {
   return (
     <div className="flex flex-col items-center gap-3" role="status" aria-live="polite">
       {state === "loading" ? <span aria-hidden className="size-6 animate-spin rounded-full border-2 border-line border-t-ink" /> : null}
-      <p className="text-sm text-ink-2">{text}</p>
+      <p className="text-[15px] text-ink-2">{text}</p>
       {state === "outside" ? (
-        <a href="/login" className="text-sm underline">
+        <a href="/login" className="inline-flex min-h-11 items-center text-[15px] underline">
           {en ? "Sign in with password" : "Entrar con contraseña"}
         </a>
       ) : null}

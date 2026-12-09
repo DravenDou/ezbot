@@ -51,3 +51,44 @@ export function daysBetween(from: string, to: string): string[] {
   for (let day = from; day <= to; day = addDays(day, 1)) out.push(day);
   return out;
 }
+
+/** Cambio relativo con signo: 0.124 -> "+12 %" (es) / "+12%" (en). */
+export function signedPercent(ratio: number, locale: string): string {
+  return new Intl.NumberFormat(locale === "es" ? "es-419" : "en-US", { style: "percent", maximumFractionDigits: 0, signDisplay: "exceptZero" }).format(ratio);
+}
+
+export function percent(ratio: number, locale: string): string {
+  return new Intl.NumberFormat(locale === "es" ? "es-419" : "en-US", { style: "percent", maximumFractionDigits: 0 }).format(ratio);
+}
+
+/** "2026-12-08" -> "martes 8 de diciembre" / "Tuesday, December 8". */
+export function longDay(day: string, locale: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Intl.DateTimeFormat(locale === "es" ? "es-419" : "en-US", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(Date.UTC(y!, m! - 1, d!));
+}
+
+/** Cambio relativo entre dos montos, o null si no hay base para comparar. */
+export function change(now: number, before: number): number | null {
+  return before > 0 ? (now - before) / before : null;
+}
+
+/** "1 unidad" / "18 unidades", "3 galones", "12 boxes". Las abreviaturas (kg, m, lt.) no cambian. */
+export function withUnit(value: number, unit: string, locale: string): string {
+  const q = quantity(value, locale);
+  if (value === 1 || unit.length <= 2 || /[^a-záéíóúñü ]/i.test(unit)) return `${q} ${unit}`;
+  const plural =
+    locale === "en"
+      ? /(s|x|z|ch|sh)$/i.test(unit)
+        ? `${unit}es`
+        : /[^aeiou]y$/i.test(unit)
+          ? `${unit.slice(0, -1)}ies`
+          : `${unit}s`
+      : /[aeiouáéó]$/i.test(unit)
+        ? `${unit}s`
+        : /z$/i.test(unit)
+          ? `${unit.slice(0, -1)}ces`
+          : /s$/i.test(unit)
+            ? unit
+            : `${unit.replace(/á(?=[nl]$)/, "a").replace(/é(?=[nl]$)/, "e").replace(/í(?=[nl]$)/, "i").replace(/ó(?=[nl]$)/, "o").replace(/ú(?=[nl]$)/, "u")}es`;
+  return `${q} ${plural}`;
+}

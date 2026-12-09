@@ -1,42 +1,100 @@
 @import "tailwindcss";
 
 /*
- * Tokens de color por rol (paleta de referencia validada, modo claro y oscuro seleccionados).
- * Los gráficos y la UI usan roles, nunca hex sueltos.
+ * Un solo sistema: tokens por rol (los colores de datos son la paleta validada para claro y oscuro),
+ * escala de espacios 4/8/12/16/24/32/48, radios 8/12/20 y una curva para cada movimiento.
+ * La interfaz queda neutra; el color lo llevan los datos y un solo acento (azul).
  */
 :root {
   color-scheme: light;
-  --plane: #f9f9f9;
+  --plane: #f3f3f1;
   --surface: #ffffff;
-  --ink: #191919;
-  --ink-2: #666666;
-  --grid: #e7e7e7;
-  --axis: #c2c2c2;
-  --border: rgba(11, 11, 11, 0.1);
+  --ink: #1b1a18;
+  --ink-2: #66645e;
+  --grid: #ebeae6;
+  --axis: #c8c7c1;
+  --border: rgba(27, 26, 24, 0.1);
+  --border-strong: rgba(27, 26, 24, 0.2);
+  --wash: rgba(27, 26, 24, 0.045);
+  --accent: #257de0;
   --series-1: #257de0;
   --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --ghost: #d9d8d3;
   --good: #0aac23;
   --good-text: #006c10;
   --warning: #fbb315;
+  --warning-text: #8a5800;
   --critical: #dc3c3d;
-  --wash: rgba(11, 11, 11, 0.04);
+  --critical-text: #b42324;
+  --heat-1: #cce3fd;
+  --heat-2: #9dc8f7;
+  --heat-3: #6aabf1;
+  --heat-4: #338ced;
+  --heat-5: #1b64be;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --bar: 0px;
 }
 
+/* Oscuro: por el sistema, o por Telegram (data-theme lo pone el shell con el tema de la app). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --plane: #0b0b0b;
+    --plane: #0d0d0c;
     --surface: #191919;
-    --ink: #efefef;
-    --ink-2: #9c9c9c;
-    --grid: #303030;
-    --axis: #474747;
-    --border: rgba(255, 255, 255, 0.1);
+    --ink: #efeeea;
+    --ink-2: #a3a19b;
+    --grid: #2b2b29;
+    --axis: #4a4946;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.18);
+    --wash: rgba(255, 255, 255, 0.05);
+    --accent: #338ced;
     --series-1: #338ced;
     --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --ghost: #3a3a37;
     --good-text: #53c556;
-    --wash: rgba(255, 255, 255, 0.05);
+    --warning-text: #fbb315;
+    --critical-text: #ff7a73;
+    --heat-1: #0f4a96;
+    --heat-2: #1b64be;
+    --heat-3: #2370cd;
+    --heat-4: #519ced;
+    --heat-5: #9dc8f7;
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --plane: #0d0d0c;
+  --surface: #191919;
+  --ink: #efeeea;
+  --ink-2: #a3a19b;
+  --grid: #2b2b29;
+  --axis: #4a4946;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --wash: rgba(255, 255, 255, 0.05);
+  --accent: #338ced;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --ghost: #3a3a37;
+  --good-text: #53c556;
+  --warning-text: #fbb315;
+  --critical-text: #ff7a73;
+  --heat-1: #0f4a96;
+  --heat-2: #1b64be;
+  --heat-3: #2370cd;
+  --heat-4: #519ced;
+  --heat-5: #9dc8f7;
 }
 
 @theme inline {
@@ -47,23 +105,96 @@
   --color-grid: var(--grid);
   --color-axis: var(--axis);
   --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-wash: var(--wash);
+  --color-accent: var(--accent);
   --color-series-1: var(--series-1);
   --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
+  --color-series-5: var(--series-5);
+  --color-ghost: var(--ghost);
   --color-good: var(--good);
   --color-good-text: var(--good-text);
   --color-warning: var(--warning);
+  --color-warning-text: var(--warning-text);
   --color-critical: var(--critical);
-  --color-wash: var(--wash);
-  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-critical-text: var(--critical-text);
+  --font-sans: var(--font-geist), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --radius-card: 20px;
+  --radius-panel: 12px;
+  --radius-control: 8px;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
   background: var(--plane);
   color: var(--ink);
+  -webkit-tap-highlight-color: transparent;
 }
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* Cifras grandes: tracking cerrado y números de ancho fijo para que no "bailen" al cambiar. */
+.figure {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}
+
+/* En la capa base: un campo con su propio estilo de foco (outline-none) lo reemplaza. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Tarjeta con enlace: sube 2px y marca el borde (solo con mouse; el teclado ve el foco). */
+.card-link {
+  transition:
+    transform 180ms var(--ease),
+    border-color 180ms var(--ease),
+    box-shadow 180ms var(--ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .card-link:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-strong);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+  }
+}
+
+/* Controles: responden al toque con un hundimiento corto. */
+.press {
+  transition:
+    transform 90ms var(--ease),
+    background-color 150ms var(--ease),
+    color 150ms var(--ease),
+    border-color 150ms var(--ease);
+}
+.press:active {
+  transform: scale(0.97);
+}
+
+/* Entrada única al cargar (la cifra de hoy); nada aparece al hacer scroll. */
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.enter {
+  animation: enter 600ms var(--ease-enter) both;
 }
 
 @keyframes flash-in {
@@ -74,13 +205,34 @@ body {
     background-color: transparent;
   }
 }
-
 .flash-in {
   animation: flash-in 1.6s ease-out;
 }
 
+/* Barras que crecen desde la base al cambiar de valor. */
+.bar {
+  transform-origin: bottom;
+  transition:
+    height 400ms var(--ease-enter),
+    background-color 150ms var(--ease);
+}
+.hbar {
+  transition: width 400ms var(--ease-enter);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .flash-in {
-    animation: none;
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
