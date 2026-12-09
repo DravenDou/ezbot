@@ -180,9 +180,9 @@ export async function briefingMarkdown(state: BriefingState): Promise<string> {
 
 // ---------- Caja rápida ----------
 
-export async function quickSaleMarkdown(state: PosState): Promise<string> {
+export async function quickSaleMarkdown(state: PosState, names: string[] = []): Promise<string> {
   const { fmt } = await money();
-  const first = state.p[0]?.[0] ?? t("martillos", "hammers");
+  const first = names[0] ?? state.p[0]?.[0] ?? t("martillos", "hammers");
   const lines = [
     `🧾 **${t("Caja", "Register")}** · ${t("escríbeme la venta o mándame un audio:", "type the sale or send me a voice note:")}`,
     `_${t(`«vendí 2 ${first} en efectivo»`, `"sold 2 ${first}, cash"`)}_`,
@@ -191,7 +191,7 @@ export async function quickSaleMarkdown(state: PosState): Promise<string> {
     "",
     `| ${t("Producto", "Product")} | ${t("Precio", "Price")} | ${t("Stock", "Stock")} |`,
     "|:--|--:|--:|",
-    ...state.p.slice(0, 8).map(([name, price, stock]) => `| ${String(name).replace(/\|/g, "/")} | ${fmt(Number(price))} | ${stock} |`),
+    ...state.p.slice(0, 8).map(([name, price, stock], i) => `| ${String(names[i] ?? name).replace(/\s+\/\s+/g, " ").replace(/\|/g, "/")} | ${fmt(Number(price))} | ${stock} |`),
   ];
   return lines.join("\n");
 }

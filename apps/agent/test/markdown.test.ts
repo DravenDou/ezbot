@@ -25,6 +25,11 @@ test("money in other currencies counts as a number", () => {
   assert.match(out, /\\\$12\.50/);
 });
 
+test("a price column with a missing price stays right-aligned", () => {
+  const out = richMarkdown("| Producto | Variante | Stock | Precio |\n|---|---|---|---|\n| Camisa | S blanco | 8 | Bs 150,00 |\n| Gorra | | 5 | Bs 20,00 |\n| Hoodie | | 7 | Bs 120,00 |\n| Pantalón | | 4 | sin precio |");
+  assert.match(out, /\|:--\|:--\|--:\|--:\|/);
+});
+
 test("two tips in a quote stay on separate lines", () => {
   assert.equal(richMarkdown("> 💡 Pide cemento\n> 💡 Sube el precio"), "> 💡 Pide cemento\n>\n> 💡 Sube el precio");
 });

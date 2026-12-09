@@ -66,7 +66,7 @@ export async function sendChart(chatId: string, kind: ChartKind = "d", range = 3
 }
 
 export async function sendQuickSale(chatId: string): Promise<Sent | null> {
-  const { state, variantIds, methods } = await posState();
+  const { state, variantIds, methods, names } = await posState();
   if (variantIds.length === 0) return null;
   try {
     const messageId = await sendWidget(chatId, "pos", state, {
@@ -76,7 +76,7 @@ export async function sendQuickSale(chatId: string): Promise<Sent | null> {
     return { messageId, widget: true };
   } catch (error) {
     refused("pos", error);
-    return sendFallback(chatId, await quickSaleMarkdown(state));
+    return sendFallback(chatId, await quickSaleMarkdown(state, names));
   }
 }
 

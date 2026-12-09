@@ -55,8 +55,10 @@ function alignTables(lines: string[]): string[] {
     const body: string[][] = [];
     for (let j = i + 1; j < out.length && TABLE.test(out[j]!); j++) body.push(cells(out[j]!));
     const align = Array.from({ length: width }, (_, col) => {
+      // Una columna de cifras puede tener algún "sin precio": manda la mayoría.
       const values = body.map((row) => numeric(row[col] ?? "")).filter((v) => v !== null);
-      return values.length > 0 && values.every(Boolean) ? "--:" : ":--";
+      const numbers = values.filter(Boolean).length;
+      return numbers > 0 && numbers / values.length >= 0.6 ? "--:" : ":--";
     });
     out[i] = `|${align.join("|")}|`;
   }

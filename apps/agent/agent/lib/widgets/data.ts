@@ -131,7 +131,8 @@ export async function posState(variantIds?: string[]) {
     list = list.slice(0, -1);
     state = { ...state, p: list.map((p) => [short(p.name, 24), p.price, p.stock]) };
   }
-  return { state, variantIds: list.map((p) => p.variantId), methods };
+  // Nombres completos para la versión en texto (el widget los recorta para caber en su estado).
+  return { state, variantIds: list.map((p) => p.variantId), methods, names: list.map((p) => p.name) };
 }
 
 /** Briefing. {l,c,d ayer,s,a promedio,w 7 días,m [mes,mes anterior],g,r [[nombre,días,stock]],x [[nombre,%,sugerido]],z} */
