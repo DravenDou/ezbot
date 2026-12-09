@@ -6,8 +6,10 @@
  *              └───────────── SSE ─────────────┘  └── Bot API falsa ─────────┘
  *
  * - Este servidor hace de Telegram en los dos sentidos: convierte lo que escribes en updates del webhook
- *   (texto, fotos, notas de voz, botones) y recibe las llamadas a la Bot API del agente
- *   (sendMessage, editMessageText...) para mostrarlas en la página.
+ *   (texto, fotos, notas de voz, botones, toques en widgets) y recibe las llamadas a la Bot API del agente
+ *   (mensajes, borradores en vivo, mensajes enriquecidos, reacciones, widgets, fijados) para mostrarlas.
+ * - El botón "Panel" abre el dashboard como Mini App con un initData firmado con el token del simulador:
+ *   para que el dashboard lo acepte, levántalo con TELEGRAM_BOT_TOKEN=123456:sim ALLOWED_TELEGRAM_IDS=4242.
  * - Usa el modelo y la transcripción reales de `.env`. La base por defecto es DATABASE_URL;
  *   SIM_DATABASE_URL la cambia (por ejemplo, la base de la demo para verla en el dashboard).
  * - Solo escucha en 127.0.0.1. Requiere ffmpeg (notas de voz) y la base levantada.
@@ -15,6 +17,7 @@
  *   pnpm --filter @eveproy/agent sim
  */
 import { execFile, spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -43,13 +46,23 @@ const redact = (s: string) => secrets.reduce((acc, value) => acc.split(value).jo
 
 // ---------- Estado del chat ----------
 
-type Keyboard = { text: string; callback_data: string }[][] | null;
+type Keyboard = { text: string; callback_data: string; style?: string }[][] | null;
 type ChatEvent =
-  | { type: "bot"; id: number; text: string; keyboard: Keyboard; forceReply: boolean }
+  | { type: "bot"; id: number; text: string; markdown?: boolean; keyboard: Keyboard; forceReply: boolean }
   | { type: "edit"; id: number; text?: string; keyboard: Keyboard }
-  | { type: "user"; id: number; text?: string; photo?: string; voice?: { url: string; duration: number }; replyTo?: number }
+  | { type: "user"; id: number; text?: string; photo?: string; voice?: { url: string; duration: number }; replyTo?: number; reaction?: string | null }
+  | { type: "draft"; draftId: number; text: string; markdown?: boolean }
+  | { type: "reaction"; id: number; emoji: string | null }
+  | { type: "widget"; id: number; html: string; chatData: string | null; caption?: string; keyboard: Keyboard }
+  | { type: "widgetData"; id: number; chatData: string | null }
+  | { type: "pin"; id: number }
+  | { type: "unpin"; id: number }
   | { type: "typing" }
   | { type: "reset" };
+
+/** Pedidos de widgets esperando answerWidgetQuery del agente. */
+const pendingQueries = new Map<string, (data: string) => void>();
+let nextQueryId = 1;
 
 let chatId = USER.id;
 let nextMessageId = 1;
@@ -60,13 +73,21 @@ const clients = new Set<ServerResponse>();
 
 function emit(event: ChatEvent) {
   const stamped = { ...event, at: Date.now() };
-  if (event.type !== "typing") history.push(stamped);
+  // El historial (para recargar la página) guarda el estado final: sin borradores y con widgets y reacciones al día.
+  if (event.type === "widgetData") {
+    const widget = history.find((e) => e.type === "widget" && e.id === event.id);
+    if (widget && widget.type === "widget") widget.chatData = event.chatData;
+  } else if (event.type === "reaction") {
+    const user = history.find((e) => e.type === "user" && e.id === event.id);
+    if (user && user.type === "user") user.reaction = event.emoji;
+  } else if (event.type !== "typing" && event.type !== "draft") history.push(stamped);
   const line = `data: ${JSON.stringify(stamped)}\n\n`;
   for (const client of clients) client.write(line);
 }
 
 async function deliver(update: object) {
-  const response = await fetch(`http://127.0.0.1:${AGENT_PORT}/eve/v1/telegram`, {
+  // Igual que el webhook real: todo entra por la puerta del agente que atiende widgets y reenvía el resto a eve.
+  const response = await fetch(`http://127.0.0.1:${AGENT_PORT}/eve/v1/tg/updates`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": SECRET },
     body: JSON.stringify({ update_id: nextUpdateId++, ...update }),
@@ -140,6 +161,48 @@ async function botApi(method: string, body: any, res: ServerResponse) {
       emit({ type: "edit", id, keyboard: keyboardOf(body.reply_markup) });
       return json(res, 200, { ok: true, result: { message_id: id, date: now, chat } });
     }
+    case "sendRichMessage": {
+      const id = nextMessageId++;
+      const markdown = String(body.rich_message?.markdown ?? body.rich_message?.html ?? "");
+      emit({ type: "bot", id, text: markdown, markdown: true, keyboard: keyboardOf(body.reply_markup), forceReply: false });
+      return json(res, 200, { ok: true, result: { message_id: id, date: now, chat } });
+    }
+    case "sendMessageDraft":
+    case "sendRichMessageDraft": {
+      const markdown = method === "sendRichMessageDraft";
+      const text = markdown ? String(body.rich_message?.markdown ?? "") : String(body.text ?? "");
+      emit({ type: "draft", draftId: Number(body.draft_id), text: text.trim(), markdown });
+      return json(res, 200, { ok: true, result: true });
+    }
+    case "setMessageReaction": {
+      const emoji = (body.reaction as { emoji?: string }[] | undefined)?.[0]?.emoji ?? null;
+      emit({ type: "reaction", id: Number(body.message_id), emoji });
+      return json(res, 200, { ok: true, result: true });
+    }
+    case "sendWidget": {
+      const id = nextMessageId++;
+      const html = String(body.html ?? "");
+      if (Buffer.byteLength(html) > 32768) return json(res, 400, { ok: false, error_code: 400, description: "Bad Request: INPUT_MEDIA_WIDGET_TOO_LARGE" });
+      emit({ type: "widget", id, html, chatData: body.chat_data ?? null, caption: body.caption, keyboard: keyboardOf(body.reply_markup) });
+      return json(res, 200, { ok: true, result: { message_id: id, date: now, chat } });
+    }
+    case "editMessageWidgetData": {
+      const id = Number(body.message_id);
+      if (!history.some((e) => e.type === "widget" && e.id === id)) return json(res, 400, { ok: false, error_code: 400, description: "Bad Request: message to edit not found" });
+      emit({ type: "widgetData", id, chatData: body.chat_data ?? null });
+      return json(res, 200, { ok: true, result: true });
+    }
+    case "answerWidgetQuery": {
+      pendingQueries.get(String(body.widget_query_id))?.(String(body.data ?? ""));
+      pendingQueries.delete(String(body.widget_query_id));
+      return json(res, 200, { ok: true, result: true });
+    }
+    case "pinChatMessage":
+      emit({ type: "pin", id: Number(body.message_id) });
+      return json(res, 200, { ok: true, result: true });
+    case "unpinChatMessage":
+      emit({ type: "unpin", id: Number(body.message_id) });
+      return json(res, 200, { ok: true, result: true });
     case "sendChatAction":
       emit({ type: "typing" });
       return json(res, 200, { ok: true, result: true });
@@ -248,6 +311,33 @@ const server = createServer(async (req, res) => {
       });
       return json(res, 200, { ok: true });
     }
+    if (req.method === "POST" && path === "/api/widget-query") {
+      // Un toque dentro de un widget: llega al agente como widget_query y se espera su answerWidgetQuery.
+      const { messageId, data } = JSON.parse((await readBody(req)).toString()) as { messageId: number; data: string };
+      if (Buffer.byteLength(data) < 1 || Buffer.byteLength(data) > 64) return json(res, 400, { error: "data must be 1-64 bytes" });
+      const id = `wq-${nextQueryId++}`;
+      const answer = new Promise<string>((resolve, reject) => {
+        pendingQueries.set(id, resolve);
+        setTimeout(() => reject(new Error("TIMEOUT")), 15_000);
+      });
+      await deliver({ widget_query: { id, from: USER, chat: { id: chatId, type: "private" }, message_id: messageId, chat_instance: "sim", type: "tap", data } });
+      try {
+        return json(res, 200, { result: (await answer) || null });
+      } catch {
+        pendingQueries.delete(id);
+        return json(res, 504, { error: "TIMEOUT" });
+      }
+    }
+    if (req.method === "GET" && path === "/api/mini-app") {
+      // initData firmado como lo firma Telegram (HMAC con la clave derivada del token del bot).
+      const params = new URLSearchParams({ user: JSON.stringify(USER), auth_date: String(Math.floor(Date.now() / 1000)), query_id: `sim-${Date.now()}` });
+      const check = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join("\n");
+      const key = createHmac("sha256", "WebAppData").update(TOKEN).digest();
+      params.set("hash", createHmac("sha256", key).update(check).digest("hex"));
+      const theme = url.searchParams.get("theme") ?? "{}";
+      const hash = new URLSearchParams({ tgWebAppData: params.toString(), tgWebAppVersion: "9.0", tgWebAppPlatform: "web", tgWebAppThemeParams: theme });
+      return json(res, 200, { url: `${DASHBOARD_URL}/tg#${hash.toString()}` });
+    }
     if (req.method === "POST" && path === "/api/new-chat") {
       // Otro chat = otra sesión de eve: el agente empieza sin el contexto anterior (los datos del negocio siguen).
       chatId = USER.id * 1000 + Math.floor(Math.random() * 1000);
@@ -277,6 +367,7 @@ const agent = spawn(join(AGENT_DIR, "node_modules/.bin/eve"), ["start", "--host"
     TELEGRAM_BOT_USERNAME: "eveproy_sim_bot",
     TELEGRAM_WEBHOOK_SECRET_TOKEN: SECRET,
     TELEGRAM_API_BASE_URL: `http://127.0.0.1:${SIM_PORT}`,
+    PORT: String(AGENT_PORT),
     ALLOWED_TELEGRAM_IDS: String(USER.id),
   },
   stdio: ["ignore", "pipe", "pipe"],

@@ -26,7 +26,9 @@ const AGENT_DIR = fileURLToPath(new URL("..", import.meta.url));
 const ADMIN_URL = process.env.E2E_ADMIN_URL ?? "postgres://eveproy:eveproy@localhost:5433/eveproy";
 const DB_NAME = "eveproy_e2e";
 const DB_URL = ADMIN_URL.replace(/\/[^/]+$/, `/${DB_NAME}`);
-const WORKFLOW_URL = process.env.E2E_WORKFLOW_URL ?? ADMIN_URL.replace(/\/[^/]+$/, "/workflow");
+// Cola de workflows propia: si se comparte con otro agente local (el simulador), sus workers se roban los turnos.
+const WORKFLOW_DB = "workflow_e2e";
+const WORKFLOW_URL = process.env.E2E_WORKFLOW_URL ?? ADMIN_URL.replace(/\/[^/]+$/, `/${WORKFLOW_DB}`);
 const FAKE_PORT = Number(process.env.E2E_FAKE_PORT ?? 39180);
 const AGENT_PORT = Number(process.env.E2E_AGENT_PORT ?? 39172);
 const SECRET = "e2e-secret";
@@ -38,7 +40,7 @@ const short = (s: string, n = 200) => (s.length > n ? `${s.slice(0, n)}…` : s)
 
 // ---------- Telegram Bot API + Meta ASR falsos ----------
 
-type Call = { method: string; body: any; at: number };
+type Call = { method: string; body: any; at: number; messageId?: number };
 const calls: Call[] = [];
 const asrRequests: { request: any; audioHead: string }[] = [];
 let asrTranscript = "";
@@ -69,18 +71,26 @@ const fake = createServer(async (req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
     return res.end(JSON.stringify({ sessionId: "e2e", transcript: asrTranscript, audioDurationMs: 1000, turns: [] }));
   }
-  const method = /^\/bot[^/]+\/(\w+)/.exec(url)?.[1] ?? url;
+  let method = /^\/bot[^/]+\/(\w+)/.exec(url)?.[1] ?? url;
   let body: any = {};
   try {
     body = raw.length > 0 ? JSON.parse(raw.toString()) : {};
   } catch {
     body = {};
   }
-  calls.push({ method, body, at: Date.now() });
+  // Mensajes enriquecidos (sendRichMessage) cuentan como respuesta de texto: se registran como sendMessage.
+  if (method === "sendRichMessage") {
+    method = "sendMessage";
+    body = { ...body, text: String(body.rich_message?.markdown ?? "").replace(/\\([$])/g, "$1") };
+  }
+  if (process.env.E2E_DUMP) console.log(new Date().toISOString().slice(14, 23), "[tg]", method, JSON.stringify(body).slice(0, 240));
+  const call: Call = { method, body, at: Date.now() };
+  calls.push(call);
   let result: unknown = true;
   if (method === "getFile") result = { file_id: body.file_id, file_path: "voice/file_1.oga" };
-  if (method === "sendMessage" || method === "editMessageText") {
-    result = { message_id: ++messageId, date: Math.floor(Date.now() / 1000), chat: { id: Number(body.chat_id), type: "private" }, text: body.text };
+  if (method === "sendMessage" || method === "editMessageText" || method === "sendWidget") {
+    call.messageId = ++messageId;
+    result = { message_id: call.messageId, date: Math.floor(Date.now() / 1000), chat: { id: Number(body.chat_id), type: "private" }, text: body.text };
   }
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({ ok: true, result }));
@@ -93,7 +103,14 @@ async function resetDatabase() {
   await admin.connect();
   await admin.query(`DROP DATABASE IF EXISTS ${DB_NAME} WITH (FORCE)`);
   await admin.query(`CREATE DATABASE ${DB_NAME}`);
+  if (!process.env.E2E_WORKFLOW_URL) {
+    await admin.query(`DROP DATABASE IF EXISTS ${WORKFLOW_DB} WITH (FORCE)`);
+    await admin.query(`CREATE DATABASE ${WORKFLOW_DB}`);
+  }
   await admin.end();
+  if (!process.env.E2E_WORKFLOW_URL) {
+    execFileSync(join(AGENT_DIR, "node_modules/.bin/bootstrap"), { env: { ...process.env, WORKFLOW_POSTGRES_URL: WORKFLOW_URL }, stdio: "ignore", timeout: 120_000 });
+  }
   await runMigrations(DB_URL);
 }
 
@@ -101,7 +118,7 @@ async function resetDatabase() {
 
 let updateId = 1;
 async function post(update: object): Promise<number> {
-  const response = await fetch(`http://127.0.0.1:${AGENT_PORT}/eve/v1/telegram`, {
+  const response = await fetch(`http://127.0.0.1:${AGENT_PORT}/eve/v1/tg/updates`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": SECRET },
     body: JSON.stringify({ update_id: updateId++, ...update }),
@@ -146,7 +163,7 @@ async function sayAndApprove(text: string): Promise<{ prompt: string; result: st
   const ask = await waitFor((c) => isApproval(c) || isFinal(c), since);
   const button = (ask?.body.reply_markup?.inline_keyboard as { text: string; callback_data: string }[][] | undefined)
     ?.flat()
-    .find((b) => /approve/i.test(b.text));
+    .find((b) => /approve|aprobar/i.test(b.text));
   if (!button) return { prompt: "(no approval)", result: ask?.body.text ?? "(no reply)" };
   const approvedAt = Date.now();
   await post({
@@ -189,13 +206,15 @@ const agent = spawn(join(AGENT_DIR, "node_modules/.bin/eve"), ["start", "--host"
     TELEGRAM_BOT_TOKEN: "123:e2e",
     TELEGRAM_WEBHOOK_SECRET_TOKEN: SECRET,
     TELEGRAM_API_BASE_URL: `http://127.0.0.1:${FAKE_PORT}`,
+    PORT: String(AGENT_PORT),
     ALLOWED_TELEGRAM_IDS: String(OWNER),
+    ...(process.env.EVE_LOG_LEVEL ? { EVE_LOG_LEVEL: process.env.EVE_LOG_LEVEL } : {}),
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let agentLog = "";
-agent.stdout.on("data", (d) => (agentLog += d));
-agent.stderr.on("data", (d) => (agentLog += d));
+agent.stdout.on("data", (d) => ((agentLog += d), process.env.E2E_DUMP && process.stdout.write(`[agent] ${d}`)));
+agent.stderr.on("data", (d) => ((agentLog += d), process.env.E2E_DUMP && process.stdout.write(`[agent] ${d}`)));
 
 try {
   let healthy = false;
@@ -211,7 +230,7 @@ try {
     const status = await post(message(999, { text: "hola" }));
     const notice = await waitFor((c) => isReply(c) && /privado/.test(c.body.text), since, 8000);
     check("unknown user gets a private-bot notice and no session", status === 200 && Boolean(notice), notice?.body.text ?? "none");
-    const badSecret = await fetch(`http://127.0.0.1:${AGENT_PORT}/eve/v1/telegram`, { method: "POST", body: "{}" });
+    const badSecret = await fetch(`http://127.0.0.1:${AGENT_PORT}/eve/v1/tg/updates`, { method: "POST", body: "{}" });
     check("webhook without secret is rejected", badSecret.status === 401, String(badSecret.status));
   }
 
@@ -255,6 +274,29 @@ try {
     check("void_sale reverses the sale", /"status":"voided"/.test(voided), voided);
     const after = await say("mock: finance_summary {}");
     check("voided sale leaves no income", /"income":0/.test(after), after);
+  }
+
+  // Widgets: panel fijado y caja rápida (venta con un toque, por widget_query)
+  {
+    let since = Date.now();
+    await post(message(OWNER, { text: "/panel" }));
+    const panel = await waitFor((c) => c.method === "sendWidget", since, 10_000);
+    const pinned = await waitFor((c) => c.method === "pinChatMessage", since, 5000);
+    check("/panel sends the live panel widget and pins it", Boolean(panel && pinned) && /"s":/.test(String(panel?.body.chat_data)), String(panel?.body.chat_data ?? "no widget"));
+
+    since = Date.now();
+    await post(message(OWNER, { text: "/caja" }));
+    const pos = await waitFor((c) => c.method === "sendWidget" && /Martillo/.test(String(c.body.chat_data)), since, 10_000);
+    check("/caja sends the quick-sale widget with the products", Boolean(pos), String(pos?.body.chat_data ?? "no widget"));
+    const posId = pos?.messageId;
+    since = Date.now();
+    await post({
+      widget_query: { id: "wq-1", from: { id: OWNER, is_bot: false, first_name: "Test" }, chat: { id: OWNER, type: "private" }, message_id: posId, data: "s:0:0x1", type: "tap" },
+    });
+    const answered = await waitFor((c) => c.method === "answerWidgetQuery", since, 10_000);
+    check("a tap on the quick-sale widget records the sale", /"n":\d+/.test(String(answered?.body.data)), String(answered?.body.data ?? "no answer"));
+    const money = await say("mock: finance_summary {}");
+    check("the quick sale is booked as income", /"income":45/.test(money), money);
   }
 
   // Nota de voz

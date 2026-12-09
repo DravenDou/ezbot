@@ -1,4 +1,4 @@
-import { localDateParts } from "@eveproy/core";
+import { formatMoney, localDateParts } from "@eveproy/core";
 import { defineDynamic, defineInstructions } from "eve/instructions";
 import { core } from "../lib/core.ts";
 import { refreshLocale } from "../lib/locale.ts";
@@ -26,9 +26,10 @@ export default defineDynamic(async () => {
     `type: ${business.type}`,
     `language: ${business.locale}`,
     `modules: ${business.modules.join(", ")}`,
-    `currency: ${business.currency}`,
+    `currency: ${business.currency} (write money like this: ${formatMoney(business, 1234.5)})`,
     `timezone: ${business.timezone} (local date ${now.date}, hour ${now.hour}:00)`,
     `daily summary hour: ${business.dailySummaryHour}:00`,
+    `morning briefing hour: ${business.briefingHour}:00`,
     `payment methods: ${business.paymentMethods.join(", ") || "-"}`,
   ];
   if (business.modules.includes("inventory")) {

@@ -1,20 +1,21 @@
 import { defaultTelegramAuth, telegramChannel, type TelegramContext, type TelegramMessage } from "eve/channels/telegram";
+import { allowedTelegramIds } from "../lib/access.ts";
+import { runCommand } from "../lib/commands.ts";
 import { core } from "../lib/core.ts";
+import { acknowledge, liveChatEvents, liveChatFetch } from "../lib/live-chat.ts";
 import { transcribeVoiceNote } from "../lib/transcribe.ts";
 
 /** Permite apuntar a un Bot API server propio o a un Telegram falso en pruebas. */
 const apiBaseUrl = process.env.TELEGRAM_API_BASE_URL?.replace(/\/$/, "");
 
-const allowed = new Set(
-  (process.env.ALLOWED_TELEGRAM_IDS ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean),
-);
+const allowed = allowedTelegramIds;
 
 export default telegramChannel({
   botUsername: process.env.TELEGRAM_BOT_USERNAME,
-  ...(apiBaseUrl ? { api: { apiBaseUrl } } : {}),
+  // Todas las llamadas del canal pasan por liveChatFetch (botones con color, textos traducidos).
+  api: { ...(apiBaseUrl ? { apiBaseUrl } : {}), fetch: liveChatFetch },
+  // Borradores en vivo, respuesta enriquecida y reacciones (ver lib/live-chat.ts).
+  events: liveChatEvents,
   // Fotos (facturas, listas) y documentos; el audio de voz lo maneja onMessage.
   uploadPolicy: { allowedMediaTypes: ["image/*", "application/pdf"], maxBytes: 10 * 1024 * 1024 },
   async onMessage(ctx, message) {
@@ -30,6 +31,8 @@ export default telegramChannel({
     }
 
     await rememberOwnerChat(message.chat.id);
+    if (await runCommand(message.text, message.chat.id)) return null;
+    acknowledge(ctx.telegram, message.chat.id, Number(message.messageId));
 
     const context: string[] = [];
     const voice = voiceFileOf(message);

@@ -70,12 +70,17 @@ const fake = createServer(async (req, res) => {
     res.writeHead(200, { "content-type": entry.type });
     return res.end(readFileSync(join(FIXTURES, entry.file)));
   }
-  const method = /^\/bot[^/]+\/(\w+)/.exec(url)?.[1] ?? url;
+  let method = /^\/bot[^/]+\/(\w+)/.exec(url)?.[1] ?? url;
   let body: any = {};
   try {
     body = raw.length > 0 ? JSON.parse(raw.toString()) : {};
   } catch {
     body = {};
+  }
+  // Mensajes enriquecidos (sendRichMessage) cuentan como respuesta de texto: se registran como sendMessage.
+  if (method === "sendRichMessage") {
+    method = "sendMessage";
+    body = { ...body, text: String(body.rich_message?.markdown ?? "").replace(/\\([$])/g, "$1") };
   }
   const call: Call = { method, body, at: Date.now() };
   let result: unknown = true;
@@ -97,7 +102,7 @@ const fake = createServer(async (req, res) => {
 
 let updateId = 1;
 async function post(update: object) {
-  const response = await fetch(`http://127.0.0.1:${AGENT_PORT}/eve/v1/telegram`, {
+  const response = await fetch(`http://127.0.0.1:${AGENT_PORT}/eve/v1/tg/updates`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": SECRET },
     body: JSON.stringify({ update_id: updateId++, ...update }),
@@ -146,7 +151,7 @@ async function turn(label: string, update: object, policy: Policy = {}): Promise
       if (markup?.inline_keyboard) {
         handled.add(c);
         const buttons = (markup.inline_keyboard as Button[][]).flat();
-        const approve = buttons.find((b) => /^approve$/i.test(b.text));
+        const approve = buttons.find((b) => /^(✅ )?(approve|aprobar)$/i.test(b.text));
         let pressed: Button;
         if (approve) {
           out.approvals.push(c.body.text);
@@ -229,6 +234,7 @@ const agent = spawn(join(AGENT_DIR, "node_modules/.bin/eve"), ["start", "--host"
     TELEGRAM_BOT_USERNAME: "eveproy_live_bot",
     TELEGRAM_WEBHOOK_SECRET_TOKEN: SECRET,
     TELEGRAM_API_BASE_URL: `http://127.0.0.1:${FAKE_PORT}`,
+    PORT: String(AGENT_PORT),
     ALLOWED_TELEGRAM_IDS: String(OWNER),
   },
   stdio: ["ignore", "pipe", "pipe"],

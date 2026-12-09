@@ -81,12 +81,13 @@ const get_business_setup = defineTool({
 });
 
 const update_business_settings = defineTool({
-  description: "Change business settings: name, currency, timezone, or the hour (0-23, local) of the daily summary.",
+  description: "Change business settings: name, currency, timezone, the hour (0-23, local) of the end-of-day summary, or the hour of the morning briefing.",
   inputSchema: z.object({
     name: z.string().optional(),
     currency: z.string().length(3).optional(),
     timezone: z.string().optional(),
     dailySummaryHour: z.number().int().min(0).max(23).optional(),
+    briefingHour: z.number().int().min(0).max(23).optional(),
   }),
   async execute(changes) {
     return run(async () => ({ business: await core().setup.updateSettings(changes) }));
