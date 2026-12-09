@@ -217,9 +217,10 @@ export function createInventoryModule({ db, bus, setup }: Deps) {
         input.variants && input.variants.length > 0
           ? input.variants
           : [{ options: {}, stock: input.stock ?? 0, cost: input.cost ?? null, price: input.price ?? null, minStock: input.minStock ?? null }];
-      // Valores de nivel superior como default para cada variante.
+      // Valores de nivel superior como default para cada variante (el stock también: "10 de cada talla").
       const withDefaults = variantInputs.map((v) => ({
         ...v,
+        stock: v.stock ?? input.stock ?? 0,
         cost: v.cost ?? input.cost ?? null,
         price: v.price ?? input.price ?? null,
         minStock: v.minStock ?? input.minStock ?? null,

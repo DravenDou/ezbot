@@ -150,6 +150,23 @@ describe("addVariants", () => {
     expect(after.variants.map((v) => v.label).sort()).toEqual(['1/2"', "Única"].sort());
   });
 
+  it("top-level stock, price and cost are the defaults of each variant without its own", async () => {
+    await setupClothingStore(core);
+    const product = await core.inventory.createProduct({
+      name: "Jean slim",
+      category: "Pantalones y jeans",
+      unit: "unidad",
+      stock: 10,
+      price: 45,
+      cost: 20,
+      variants: [{ options: { size: "30" } }, { options: { size: "32" }, stock: 4, price: 50 }],
+    });
+    expect(product.variants.map((v) => [v.options.size, v.stock, v.price, v.cost])).toEqual([
+      ["30", 10, 45, 20],
+      ["32", 4, 50, 20],
+    ]);
+  });
+
   it("variants come back in the order they were created, even when created in the same transaction", async () => {
     await setupClothingStore(core);
     const sizes = ["XS", "S", "M", "L", "XL", "XXL"];
