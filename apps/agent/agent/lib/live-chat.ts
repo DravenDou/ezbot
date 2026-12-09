@@ -87,7 +87,21 @@ function toolStatus(name: string): string {
 
 /** Markdown del modelo listo para un mensaje enriquecido: `$` es fórmula en Telegram, así que se escapa. */
 export function richMarkdown(text: string): string {
-  return text.replace(/(?<!\\)\$/g, "\\$").trim();
+  // En Markdown un salto simple une las líneas en un solo párrafo. El modelo escribe pensando en el chat:
+  // cada línea suya debe verse en su propia línea, y "•" debe ser una lista de verdad.
+  const lines = text.replace(/\r/g, "").trim().split("\n");
+  const block = /^\s*([-*+]\s|\d+[.)]\s|#{1,6}\s|>|\||```)/;
+  const out: string[] = [];
+  let fence = false;
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i]!;
+    if (/^\s*```/.test(line)) fence = !fence;
+    else if (!fence) line = line.replace(/^(\s*)[•·▪●◦]\s*/, "$1- ").replace(/(?<!\\)\$/g, "\\$");
+    out.push(line);
+    const next = lines[i + 1];
+    if (!fence && next !== undefined && line.trim() && next.trim() && !block.test(next.replace(/^(\s*)[•·▪●◦]\s*/, "$1- "))) out.push("");
+  }
+  return out.join("\n");
 }
 
 /** Versión en texto plano para el respaldo (sin asteriscos ni almohadillas). */

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { core } from "../lib/core.ts";
 import { plain, run } from "../lib/result.ts";
 import { chartState } from "../lib/widgets/data.ts";
-import { pinPanel, sendChart, sendQuickSale } from "../lib/widgets/send.ts";
+import { pinPanel, sendChart, sendQuickSale, type Sent } from "../lib/widgets/send.ts";
 
 /** Chat de Telegram de la conversación actual (o el del dueño si la herramienta corre fuera de Telegram). */
 async function chatOf(ctx: { channel?: { metadata?: Record<string, unknown> } }): Promise<string | null> {
@@ -13,6 +13,22 @@ async function chatOf(ctx: { channel?: { metadata?: Record<string, unknown> } })
 }
 
 const CHART_KINDS = { sales_by_day: "d", top_products: "p", payment_methods: "m", busy_hours: "h" } as const;
+
+/** Si Telegram no aceptó el widget, ya se mandó un mensaje de texto en su lugar: el modelo no debe hablar de tocar botones. */
+function shownAs(sent: Sent | null) {
+  if (!sent || sent.widget) return {};
+  return { asText: true, note: "Telegram did not accept widgets in this chat, so a text version was sent instead. Do not mention tapping it." };
+}
+
+/** Si Telegram rechaza el widget, el modelo recibe el motivo (y puede contarlo) en vez de un fallo mudo. */
+async function widgetCall<T>(send: () => Promise<T>): Promise<{ value: T } | { error: string }> {
+  try {
+    return { value: await send() };
+  } catch (error) {
+    console.error("[widgets] send failed", error);
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
 
 const show_chart = defineTool({
   description:
@@ -26,9 +42,10 @@ const show_chart = defineTool({
       const chatId = await chatOf(ctx);
       const k = CHART_KINDS[kind];
       const state = await chartState(k, days);
-      const messageId = chatId ? await sendChart(chatId, k, days) : null;
+      const sent = await widgetCall(() => (chatId ? sendChart(chatId, k, days) : Promise.resolve(null)));
+      if ("error" in sent) return { shown: false, error: sent.error, chart: plain(state) };
       // El modelo recibe los mismos números que ve el usuario para comentar el dato clave.
-      return { shown: messageId !== null, chart: plain(state) };
+      return { shown: sent.value !== null, ...shownAs(sent.value), chart: plain(state) };
     });
   },
 });
@@ -40,8 +57,10 @@ const open_quick_sale = defineTool({
   async execute(_input, ctx) {
     return run(async () => {
       const chatId = await chatOf(ctx);
-      const messageId = chatId ? await sendQuickSale(chatId) : null;
-      return { shown: messageId !== null, reason: messageId === null ? "no products with price and stock" : undefined };
+      const sent = await widgetCall(() => (chatId ? sendQuickSale(chatId) : Promise.resolve(null)));
+      if ("error" in sent) return { shown: false, error: sent.error };
+      if (sent.value === null) return { shown: false, reason: "no products with a price and stock above 0" };
+      return { shown: true, ...shownAs(sent.value) };
     });
   },
 });
@@ -53,8 +72,9 @@ const pin_live_panel = defineTool({
   async execute(_input, ctx) {
     return run(async () => {
       const chatId = await chatOf(ctx);
-      const messageId = chatId ? await pinPanel(chatId) : null;
-      return { pinned: messageId !== null };
+      const sent = await widgetCall(() => (chatId ? pinPanel(chatId) : Promise.resolve(null)));
+      if ("error" in sent) return { pinned: false, error: sent.error };
+      return { pinned: sent.value !== null, ...shownAs(sent.value) };
     });
   },
 });

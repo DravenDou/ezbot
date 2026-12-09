@@ -22,7 +22,7 @@ const productInput = z.object({
   unit: z.string().describe("Unit of sale, e.g. unidad, caja, metro."),
   attributes: z.record(z.string(), attributeValue).optional().describe("Values for the business's product fields (brand, material...)."),
   variants: z.array(variantInput).optional().describe("Omit for a product without variants."),
-  stock: z.number().nonnegative().optional().describe("Only for products without variants."),
+  stock: z.number().nonnegative().optional().describe("Initial stock. With variants, the stock of each variant that has none of its own."),
   cost: z.number().nonnegative().optional(),
   price: z.number().nonnegative().optional(),
   minStock: z.number().nonnegative().optional(),

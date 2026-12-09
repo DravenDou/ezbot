@@ -17,11 +17,17 @@ export async function runCommand(text: string | undefined, chatId: string): Prom
     await sendRich(chatId, t("Esa función necesita el módulo de ventas.", "That needs the sales module."));
     return true;
   }
-  if (command === "panel") await pinPanel(chatId);
-  if (command === "graficos") await sendChart(chatId, "d", 30);
-  if (command === "pedido") await sendRich(chatId, await restockMarkdown());
-  if (command === "caja" && (await sendQuickSale(chatId)) === null) {
-    await sendRich(chatId, t("Todavía no hay productos con precio y stock para la caja.", "There are no products with price and stock for the register yet."));
+  try {
+    if (command === "panel") await pinPanel(chatId);
+    if (command === "graficos") await sendChart(chatId, "d", 30);
+    if (command === "pedido") await sendRich(chatId, await restockMarkdown());
+    if (command === "caja" && (await sendQuickSale(chatId)) === null) {
+      await sendRich(chatId, t("Todavía no hay productos con precio y stock mayor a 0 para la caja.", "There are no products with a price and stock above 0 for the register yet."));
+    }
+  } catch (error) {
+    console.error(`[commands] /${command} failed`, error);
+    const reason = error instanceof Error ? error.message : String(error);
+    await sendRich(chatId, t(`No pude mostrar eso: ${reason}`, `I couldn't show that: ${reason}`));
   }
   return true;
 }

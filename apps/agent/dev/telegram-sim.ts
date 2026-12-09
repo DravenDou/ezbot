@@ -140,6 +140,21 @@ async function toOggOpus(audio: Buffer): Promise<Buffer> {
   }
 }
 
+/** Texto con parse_mode HTML (el panel en texto): se muestra con el mismo render de Markdown del simulador. */
+function textOf(body: any): { text: string; markdown?: boolean } {
+  const text = String(body.text ?? "");
+  if (body.parse_mode !== "HTML") return { text };
+  const markdown = text
+    .replace(/<b>(.*?)<\/b>/g, "**$1**")
+    .replace(/<code>(.*?)<\/code>/g, "`$1`")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .split("\n")
+    .join("\n\n");
+  return { text: markdown, markdown: true };
+}
+
 /** La Bot API falsa que usa el agente (TELEGRAM_API_BASE_URL apunta aquí). */
 async function botApi(method: string, body: any, res: ServerResponse) {
   const now = Math.floor(Date.now() / 1000);
@@ -148,12 +163,12 @@ async function botApi(method: string, body: any, res: ServerResponse) {
   switch (method) {
     case "sendMessage": {
       const id = nextMessageId++;
-      emit({ type: "bot", id, text: String(body.text ?? ""), keyboard: keyboardOf(body.reply_markup), forceReply: Boolean(body.reply_markup?.force_reply) });
+      emit({ type: "bot", id, ...textOf(body), keyboard: keyboardOf(body.reply_markup), forceReply: Boolean(body.reply_markup?.force_reply) });
       return json(res, 200, { ok: true, result: { message_id: id, date: now, chat, text: body.text } });
     }
     case "editMessageText": {
       const id = Number(body.message_id);
-      emit({ type: "edit", id, text: String(body.text ?? ""), keyboard: keyboardOf(body.reply_markup) });
+      emit({ type: "edit", id, ...textOf(body), keyboard: keyboardOf(body.reply_markup) });
       return json(res, 200, { ok: true, result: { message_id: id, date: now, chat, text: body.text } });
     }
     case "editMessageReplyMarkup": {
@@ -180,6 +195,8 @@ async function botApi(method: string, body: any, res: ServerResponse) {
       return json(res, 200, { ok: true, result: true });
     }
     case "sendWidget": {
+      // SIM_WIDGETS=off imita a Telegram cuando no deja enviar widgets: el bot debe seguir en texto.
+      if (process.env.SIM_WIDGETS === "off") return json(res, 400, { ok: false, error_code: 400, description: "Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED" });
       const id = nextMessageId++;
       const html = String(body.html ?? "");
       if (Buffer.byteLength(html) > 32768) return json(res, 400, { ok: false, error_code: 400, description: "Bad Request: INPUT_MEDIA_WIDGET_TOO_LARGE" });

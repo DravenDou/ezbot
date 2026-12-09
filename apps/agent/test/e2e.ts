@@ -45,6 +45,8 @@ const calls: Call[] = [];
 const asrRequests: { request: any; audioHead: string }[] = [];
 let asrTranscript = "";
 let messageId = 1000;
+/** En producción Telegram puede rechazar los widgets (INPUT_MEDIA_WIDGET_NOT_ALLOWED): el bot debe seguir en texto. */
+let widgetsAllowed = true;
 
 execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "libopus", join(work, "voice.ogg")]);
 const voiceOgg = readFileSync(join(work, "voice.ogg"));
@@ -86,6 +88,10 @@ const fake = createServer(async (req, res) => {
   if (process.env.E2E_DUMP) console.log(new Date().toISOString().slice(14, 23), "[tg]", method, JSON.stringify(body).slice(0, 240));
   const call: Call = { method, body, at: Date.now() };
   calls.push(call);
+  if (method === "sendWidget" && !widgetsAllowed) {
+    res.writeHead(400, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED" }));
+  }
   let result: unknown = true;
   if (method === "getFile") result = { file_id: body.file_id, file_path: "voice/file_1.oga" };
   if (method === "sendMessage" || method === "editMessageText" || method === "sendWidget") {
@@ -297,6 +303,32 @@ try {
     check("a tap on the quick-sale widget records the sale", /"n":\d+/.test(String(answered?.body.data)), String(answered?.body.data ?? "no answer"));
     const money = await say("mock: finance_summary {}");
     check("the quick sale is booked as income", /"income":45/.test(money), money);
+  }
+
+  // Sin widgets (Telegram responde INPUT_MEDIA_WIDGET_NOT_ALLOWED): panel, gráficos y caja siguen en texto
+  {
+    widgetsAllowed = false;
+    let since = Date.now();
+    await post(message(OWNER, { text: "/panel" }));
+    const panel = await waitFor((c) => c.method === "sendMessage" && c.body.parse_mode === "HTML" && /Hoy|Today/.test(String(c.body.text)), since, 10_000);
+    const pinned = await waitFor((c) => c.method === "pinChatMessage" && c.body.message_id === panel?.messageId, since, 5000);
+    check("without widgets, /panel pins a text panel", Boolean(panel && pinned), String(panel?.body.text ?? "no panel"));
+
+    since = Date.now();
+    await post(message(OWNER, { text: "/graficos" }));
+    const chart = await waitFor((c) => c.method === "sendMessage" && /```/.test(String(c.body.text)), since, 10_000);
+    check("without widgets, /graficos sends a text chart", Boolean(chart), String(chart?.body.text ?? "no chart"));
+
+    since = Date.now();
+    await post(message(OWNER, { text: "/caja" }));
+    const pos = await waitFor((c) => c.method === "sendMessage" && /Martillo/.test(String(c.body.text)), since, 10_000);
+    check("without widgets, /caja explains how to record sales by message", Boolean(pos), String(pos?.body.text ?? "no message"));
+
+    since = Date.now();
+    await say(`mock: record_sale {"lines":[{"variantId":"${variantId}","quantity":1}],"paymentMethod":"Efectivo"}`);
+    const edited = await waitFor((c) => c.method === "editMessageText" && c.body.message_id === panel?.messageId, since, 10_000);
+    check("without widgets, a sale updates the pinned text panel", Boolean(edited) && /\d+ (ventas|sales)|1 (venta|sale)/.test(String(edited?.body.text)), String(edited?.body.text ?? "no edit"));
+    widgetsAllowed = true;
   }
 
   // Nota de voz

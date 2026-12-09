@@ -2,8 +2,8 @@ import { isDomainError } from "@eveproy/core";
 import { callBot } from "../bot.ts";
 import { core } from "../core.ts";
 import { refreshLocale, t } from "../locale.ts";
-import { richMarkdown } from "../live-chat.ts";
 import { chartState, posState, type ChartKind } from "./data.ts";
+import { sendRich } from "./fallback.ts";
 import { pinPanel, refreshPanel, sendChart, sendQuickSale, updateWidget } from "./send.ts";
 
 /** Update `widget_query` de Telegram: un toque (o un pedido en segundo plano) dentro de un widget. */
@@ -20,10 +20,7 @@ async function answer(query: WidgetQuery, data = "") {
 }
 
 /** Mensaje enriquecido con texto plano de respaldo. */
-export async function sendRich(chatId: string, markdown: string) {
-  const sent = await callBot("sendRichMessage", { chat_id: chatId, rich_message: { markdown: richMarkdown(markdown) } });
-  if (!sent.ok) await callBot("sendMessage", { chat_id: chatId, text: markdown.replace(/[*_`#|]/g, "") });
-}
+export { sendRich };
 
 /** "1 unidad" / "18 unidades", "4 pares", "12 boxes". Las abreviaturas (kg, m, lt.) no cambian. */
 function withUnit(quantity: number, unit: string, locale: string): string {
