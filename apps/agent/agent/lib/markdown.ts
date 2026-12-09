@@ -50,14 +50,18 @@ function alignTables(lines: string[]): string[] {
   let fence = false;
   for (let i = 0; i < out.length; i++) {
     if (/^\s*```/.test(out[i]!)) fence = !fence;
-    if (fence || i === 0 || !TABLE.test(out[i - 1]!) || !isDelimiter(out[i]!) || out[i]!.includes(":")) continue;
-    const width = cells(out[i]!).length;
+    if (fence || i === 0 || !TABLE.test(out[i - 1]!) || !isDelimiter(out[i]!)) continue;
+    // La alineación sale del contenido aunque el modelo haya puesto otra (cifras a la derecha, texto a la
+    // izquierda); solo se respeta una columna centrada a propósito.
+    const given = cells(out[i]!);
+    const width = given.length;
     const body: string[][] = [];
     for (let j = i + 1; j < out.length && TABLE.test(out[j]!); j++) body.push(cells(out[j]!));
     const align = Array.from({ length: width }, (_, col) => {
       // Una columna de cifras puede tener algún "sin precio": manda la mayoría.
       const values = body.map((row) => numeric(row[col] ?? "")).filter((v) => v !== null);
       const numbers = values.filter(Boolean).length;
+      if (/^:-+:$/.test(given[col]?.trim() ?? "")) return ":-:";
       return numbers > 0 && numbers / values.length >= 0.6 ? "--:" : ":--";
     });
     out[i] = `|${align.join("|")}|`;

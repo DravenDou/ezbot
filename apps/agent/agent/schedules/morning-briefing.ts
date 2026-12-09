@@ -32,6 +32,9 @@ export default defineSchedule({
       runningOut: details.forecast.slice(0, 5),
       costChanges: details.costs.slice(0, 3),
       noSalesIn30Days: details.dead.slice(0, 5).map((d) => d.name),
+      fixedExpensesNext3Days: config.modules.includes("finance")
+        ? (await c.finance.upcomingRecurring(3)).map((r) => ({ description: r.description, amount: r.amount, on: r.nextOn }))
+        : [],
     };
     waitUntil(
       to(telegram, { chatId: config.ownerChatId }).send(`[morning_briefing] ${JSON.stringify(data)}`, { auth: appAuth }),

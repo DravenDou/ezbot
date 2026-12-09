@@ -3,7 +3,7 @@ import { defineDynamic, defineTool } from "eve/tools";
 import { always } from "eve/tools/approval";
 import { z } from "zod";
 import { core } from "../lib/core.ts";
-import { t } from "../lib/locale.ts";
+import { money, t } from "../lib/locale.ts";
 import { plain, run } from "../lib/result.ts";
 
 const attributeValue = z.union([z.string(), z.number(), z.boolean()]);
@@ -245,6 +245,81 @@ const low_stock_report = defineTool({
   },
 });
 
+const priceChange = z.object({
+  category: z.string().optional().describe("Product category name: only its products."),
+  query: z.string().optional().describe("Part of the product name, e.g. 'pintura'. Only clear matches are changed."),
+  productIds: z.array(z.string()).optional().describe("Exact products, from search_products."),
+  basis: z.enum(["price", "cost"]).default("price").describe("price: change the current price. cost: set the price as cost + percent (a margin over cost)."),
+  percent: z.number().min(-90).max(1000).optional().describe("10 = up 10%, -5 = down 5%. With basis cost: the margin over cost."),
+  amount: z.number().optional().describe("Fixed amount added (or subtracted, negative) after the percent."),
+  roundTo: z.number().positive().optional().describe("Round to the nearest multiple: 0.5, 1, 0.1..."),
+});
+
+type PriceChange = z.infer<typeof priceChange>;
+
+function describeChange(input: PriceChange): string {
+  const parts: string[] = [];
+  if (input.basis === "cost") parts.push(t(`precio = costo + ${input.percent ?? 0}%`, `price = cost + ${input.percent ?? 0}%`));
+  else if (input.percent) parts.push(`${input.percent > 0 ? "+" : ""}${input.percent}%`);
+  if (input.amount) parts.push(`${input.amount > 0 ? "+" : "−"}${money(Math.abs(input.amount))}`);
+  if (input.roundTo) parts.push(t(`redondeado a ${money(input.roundTo)}`, `rounded to ${money(input.roundTo)}`));
+  const scope = input.category ?? input.query ?? (input.productIds?.length ? t(`${input.productIds.length} productos`, `${input.productIds.length} products`) : t("todo el catálogo", "the whole catalog"));
+  return `${parts.join(", ")} · ${scope}`;
+}
+
+/** Lo que se va a cambiar, calculado en la política de aprobación y mostrado en los botones (por id de llamada). */
+const pricePreviews = new Map<string, string>();
+
+function previewText(lines: { product: string; variant: string | null; oldPrice: number | null; newPrice: number }[]): string {
+  const shown = lines.slice(0, 15).map((l) => `• ${l.product}${l.variant ? ` ${l.variant}` : ""}: ${l.oldPrice === null ? "—" : money(l.oldPrice)} → ${money(l.newPrice)}`);
+  const more = lines.length > 15 ? [t(`… y ${lines.length - 15} más`, `… and ${lines.length - 15} more`)] : [];
+  return [...shown, ...more].join("\n");
+}
+
+const preview_price_change = defineTool({
+  description:
+    "Preview a bulk price change WITHOUT saving it, only when the user wants to see it before deciding or compare options. To change prices, call apply_price_change directly: its approval buttons already list every change.",
+  inputSchema: priceChange,
+  async execute(input) {
+    return run(async () => {
+      const plan = await core().inventory.planPriceChange(input);
+      return { changes: plan.lines.length, lines: plan.lines.slice(0, 40), more: Math.max(0, plan.lines.length - 40), skipped: plan.skipped, unchanged: plan.unchanged };
+    });
+  },
+});
+
+const apply_price_change = defineTool({
+  description:
+    "Change many prices at once: raise or lower them by a percent or an amount, set them as a margin over cost, or round them, for a category, part of a name, chosen products or the whole catalog. The approval buttons show the user each old and new price, so call it directly without asking first. All prices change at once, or none.",
+  inputSchema: priceChange,
+  approval: {
+    // Calcula el cambio antes de preguntar: los botones muestran cada precio. Si no hay nada que cambiar
+    // (o el pedido no es válido), no pregunta: la herramienta corre y devuelve el motivo.
+    request: async (ctx) => {
+      try {
+        const plan = await core().inventory.planPriceChange((ctx.toolInput ?? {}) as PriceChange);
+        if (plan.lines.length === 0) return "not-applicable";
+        pricePreviews.set(ctx.callId, previewText(plan.lines));
+        if (pricePreviews.size > 50) pricePreviews.delete(pricePreviews.keys().next().value!);
+        return "user-approval";
+      } catch {
+        return "not-applicable";
+      }
+    },
+    prompt: ({ input, callId }) => {
+      const head = t(`¿Cambio estos precios? (${describeChange(input)})`, `Change these prices? (${describeChange(input)})`);
+      const preview = pricePreviews.get(callId);
+      return preview ? `${head}\n${preview}` : head;
+    },
+  },
+  async execute(input) {
+    return run(async () => {
+      const plan = await core().inventory.applyPriceChange(input);
+      return { changed: plan.lines.length, lines: plan.lines.slice(0, 40), skipped: plan.skipped.length };
+    });
+  },
+});
+
 const tools = {
   search_products,
   list_inventory,
@@ -257,6 +332,8 @@ const tools = {
   void_purchase,
   list_purchases,
   low_stock_report,
+  preview_price_change,
+  apply_price_change,
 };
 
 /** Solo si el módulo de inventario está activo. */

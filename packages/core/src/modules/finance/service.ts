@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import { inTx, type Db, type DbOrTx, type Tx } from "../../shared/db.ts";
 import { DomainError } from "../../shared/errors.ts";
 import type { EventBus } from "../../shared/events.ts";
@@ -6,7 +6,7 @@ import { money, positiveMoney, round, toNumber } from "../../shared/numbers.ts";
 import { localDateParts } from "../../shared/text.ts";
 import { matchListValue } from "../../shared/lists.ts";
 import { SYSTEM_CATEGORY_KEYS, type Attributes, type SetupModule } from "../setup/index.ts";
-import { transactions } from "./schema.ts";
+import { recurringTransactions, transactions } from "./schema.ts";
 
 export type TransactionKind = "income" | "expense";
 
@@ -20,12 +20,60 @@ export type TransactionView = {
   description: string | null;
   paymentMethod: string | null;
   attributes: Attributes;
-  source: "manual" | "sale" | "purchase";
+  source: "manual" | "sale" | "purchase" | "recurring";
   sourceId: string | null;
   status: "active" | "voided";
   voidReason: string | null;
   createdAt: Date;
 };
+
+export type RecurringView = {
+  id: string;
+  number: number;
+  kind: TransactionKind;
+  category: { id: string; name: string };
+  amount: number;
+  description: string;
+  paymentMethod: string | null;
+  frequency: "monthly" | "weekly";
+  dayOfMonth: number | null;
+  nextOn: string;
+  lastRunOn: string | null;
+  active: boolean;
+};
+
+/** Último día del mes de una fecha YYYY-MM. */
+function lastDayOfMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** Fecha del día `day` en el mes de `year`-`month` (1-12), usando el último día si el mes es más corto. */
+function dayInMonth(year: number, month: number, day: number): string {
+  const d = Math.min(day, lastDayOfMonth(year, month));
+  return `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+/** Siguiente fecha de un movimiento fijo después de `date`. */
+export function nextOccurrence(date: string, frequency: "monthly" | "weekly", dayOfMonth: number | null): string {
+  if (frequency === "weekly") {
+    const d = new Date(`${date}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 7);
+    return d.toISOString().slice(0, 10);
+  }
+  const [y, m] = date.split("-").map(Number) as [number, number];
+  const day = dayOfMonth ?? Number(date.slice(8, 10));
+  return m === 12 ? dayInMonth(y + 1, 1, day) : dayInMonth(y, m + 1, day);
+}
+
+/** Primera fecha de un gasto fijo del día `day` de cada mes, estrictamente después de hoy. */
+export function firstMonthlyOn(today: string, day: number): string {
+  const [y, m] = today.split("-").map(Number) as [number, number];
+  const thisMonth = dayInMonth(y, m, day);
+  return thisMonth > today ? thisMonth : nextOccurrence(thisMonth, "monthly", day);
+}
+
+/** Un movimiento fijo que estuvo semanas sin correr no registra más de esto de una vez. */
+const MAX_CATCH_UP = 12;
 
 type Deps = { db: Db; bus: EventBus; setup: SetupModule };
 
@@ -70,7 +118,7 @@ export function createFinanceModule({ db, bus, setup }: Deps) {
     return inTx(db, outerTx, async (tx) => {
       await setup.requireModule("finance", tx);
       const row = await findRow(tx, ref);
-      if (row.source !== "manual") {
+      if (row.source !== "manual" && row.source !== "recurring") {
         throw new DomainError("VALIDATION", `This movement comes from a ${row.source}. Void the ${row.source} instead.`, {
           source: row.source,
           sourceId: row.sourceId,
@@ -151,6 +199,154 @@ export function createFinanceModule({ db, bus, setup }: Deps) {
       incomeByCategory: describe(income),
       expenseByCategory: describe(expense),
       byDay: [...days.values()],
+    };
+  }
+
+  // ---------- Gastos e ingresos fijos ----------
+
+  async function addRecurring(
+    input: {
+      kind?: TransactionKind;
+      category: string;
+      amount: number;
+      description: string;
+      paymentMethod?: string | null;
+      frequency?: "monthly" | "weekly";
+      /** Día del mes (1-31) para los mensuales. */
+      dayOfMonth?: number | null;
+      /** Primera fecha (YYYY-MM-DD, hoy o después). Por defecto: la próxima vez que toque, después de hoy. */
+      startOn?: string | null;
+    },
+    outerTx?: Tx,
+  ): Promise<RecurringView> {
+    const amount = positiveMoney(input.amount, "Amount");
+    const kind = input.kind ?? "expense";
+    const frequency = input.frequency ?? "monthly";
+    const description = input.description.trim();
+    if (!description) throw new DomainError("VALIDATION", "A recurring movement needs a description (rent, salary...).");
+    if (input.dayOfMonth != null && !(Number.isInteger(input.dayOfMonth) && input.dayOfMonth >= 1 && input.dayOfMonth <= 31)) {
+      throw new DomainError("VALIDATION", "dayOfMonth must be between 1 and 31.");
+    }
+    return inTx(db, outerTx, async (tx) => {
+      const config = await setup.requireModule("finance", tx);
+      const today = localDateParts(new Date(), config.timezone).date;
+      const category = await setup.resolveCategory(kind, input.category, tx);
+      const paymentMethod = input.paymentMethod ? matchListValue(input.paymentMethod, config.paymentMethods, "payment method") : null;
+      if (input.startOn && !/^\d{4}-\d{2}-\d{2}$/.test(input.startOn)) throw new DomainError("VALIDATION", "startOn must be YYYY-MM-DD.");
+      if (input.startOn && input.startOn < today) throw new DomainError("VALIDATION", "startOn cannot be in the past.", { today });
+      const dayOfMonth = frequency === "monthly" ? (input.dayOfMonth ?? (input.startOn ? Number(input.startOn.slice(8, 10)) : Number(today.slice(8, 10)))) : null;
+      const nextOn =
+        input.startOn ?? (frequency === "monthly" ? firstMonthlyOn(today, dayOfMonth!) : nextOccurrence(today, "weekly", null));
+      const [row] = await tx
+        .insert(recurringTransactions)
+        .values({ kind, categoryId: category.id, amount: money(amount), description, paymentMethod, frequency, dayOfMonth, nextOn })
+        .returning();
+      await bus.publish(tx, "recurring.added", { recurringId: row!.id, kind, amount, description, frequency, nextOn });
+      return recurringView(row!, new Map([[category.id, category.name]]));
+    });
+  }
+
+  async function listRecurring(options: { includeInactive?: boolean } = {}, tx: DbOrTx = db): Promise<RecurringView[]> {
+    const rows = await tx
+      .select()
+      .from(recurringTransactions)
+      .where(options.includeInactive ? undefined : eq(recurringTransactions.active, true))
+      .orderBy(asc(recurringTransactions.nextOn), asc(recurringTransactions.number));
+    const names = await categoryNames(tx);
+    return rows.map((r) => recurringView(r, names));
+  }
+
+  /** Los fijos que tocan entre hoy y `days` días (para avisar antes). */
+  async function upcomingRecurring(days = 3, tx: DbOrTx = db): Promise<RecurringView[]> {
+    const config = await setup.requireModule("finance", tx);
+    const today = localDateParts(new Date(), config.timezone).date;
+    const until = new Date(`${today}T00:00:00Z`);
+    until.setUTCDate(until.getUTCDate() + days);
+    const limit = until.toISOString().slice(0, 10);
+    return (await listRecurring({}, tx)).filter((r) => r.nextOn <= limit);
+  }
+
+  async function cancelRecurring(ref: { number?: number; description?: string }, outerTx?: Tx): Promise<RecurringView> {
+    return inTx(db, outerTx, async (tx) => {
+      await setup.requireModule("finance", tx);
+      const active = await tx.select().from(recurringTransactions).where(eq(recurringTransactions.active, true)).for("update");
+      const row =
+        ref.number !== undefined
+          ? active.find((r) => r.number === ref.number)
+          : ref.description
+            ? active.find((r) => r.description.toLowerCase() === ref.description!.trim().toLowerCase()) ??
+              active.find((r) => r.description.toLowerCase().includes(ref.description!.trim().toLowerCase()))
+            : undefined;
+      if (!row) throw new DomainError("NOT_FOUND", "Recurring movement not found.", { ref, active: active.map((r) => `#${r.number} ${r.description}`) });
+      const [updated] = await tx
+        .update(recurringTransactions)
+        .set({ active: false, cancelledAt: new Date() })
+        .where(eq(recurringTransactions.id, row.id))
+        .returning();
+      await bus.publish(tx, "recurring.cancelled", { recurringId: row.id, description: row.description, amount: toNumber(row.amount) });
+      return recurringView(updated!, await categoryNames(tx));
+    });
+  }
+
+  /**
+   * Registra los fijos que ya tocan (hasta hoy, en la zona del negocio) y avanza su próxima fecha.
+   * Si estuvo sin correr varias fechas, registra cada una. Seguro de llamar varias veces: lo registrado no se repite.
+   */
+  async function runDueRecurring(outerTx?: Tx): Promise<{ recurring: RecurringView; transaction: TransactionView }[]> {
+    return inTx(db, outerTx, async (tx) => {
+      const config = await setup.getBusiness(tx);
+      if (!config?.modules.includes("finance")) return [];
+      const today = localDateParts(new Date(), config.timezone).date;
+      const due = await tx
+        .select()
+        .from(recurringTransactions)
+        .where(and(eq(recurringTransactions.active, true), lte(recurringTransactions.nextOn, today)))
+        .orderBy(asc(recurringTransactions.nextOn))
+        .for("update", { skipLocked: true });
+      const names = await categoryNames(tx);
+      const recorded: { recurring: RecurringView; transaction: TransactionView }[] = [];
+      for (const row of due) {
+        let next = row.nextOn;
+        let lastRun = row.lastRunOn;
+        for (let i = 0; next <= today && i < MAX_CATCH_UP; i++) {
+          const transaction = await insert(tx, {
+            kind: row.kind as TransactionKind,
+            categoryId: row.categoryId,
+            categoryName: names.get(row.categoryId) ?? "?",
+            amount: toNumber(row.amount),
+            occurredOn: next,
+            description: row.description,
+            paymentMethod: row.paymentMethod,
+            attributes: {},
+            source: "recurring",
+            sourceId: row.id,
+          });
+          lastRun = next;
+          next = nextOccurrence(next, row.frequency as "monthly" | "weekly", row.dayOfMonth);
+          recorded.push({ recurring: recurringView({ ...row, nextOn: next, lastRunOn: lastRun }, names), transaction });
+        }
+        // Si quedó atrasado más de MAX_CATCH_UP veces, salta a la próxima fecha futura.
+        while (next <= today) next = nextOccurrence(next, row.frequency as "monthly" | "weekly", row.dayOfMonth);
+        await tx.update(recurringTransactions).set({ nextOn: next, lastRunOn: lastRun }).where(eq(recurringTransactions.id, row.id));
+      }
+      return recorded;
+    });
+  }
+
+  function recurringView(row: typeof recurringTransactions.$inferSelect, names: Map<string, string>): RecurringView {
+    return {
+      id: row.id,
+      number: row.number,
+      kind: row.kind as TransactionKind,
+      category: { id: row.categoryId, name: names.get(row.categoryId) ?? "?" },
+      amount: toNumber(row.amount),
+      description: row.description,
+      paymentMethod: row.paymentMethod,
+      frequency: row.frequency as RecurringView["frequency"],
+      dayOfMonth: row.dayOfMonth,
+      nextOn: row.nextOn,
+      lastRunOn: row.lastRunOn,
+      active: row.active,
     };
   }
 
@@ -263,7 +459,7 @@ export function createFinanceModule({ db, bus, setup }: Deps) {
       ? await q.where(eq(transactions.id, ref.id)).for("update")
       : ref.number !== undefined
         ? await q.where(eq(transactions.number, ref.number)).for("update")
-        : await q.where(and(eq(transactions.status, "active"), eq(transactions.source, "manual"))).orderBy(desc(transactions.createdAt)).limit(1).for("update");
+        : await q.where(and(eq(transactions.status, "active"), inArray(transactions.source, ["manual", "recurring"]))).orderBy(desc(transactions.createdAt)).limit(1).for("update");
     if (!row) throw new DomainError("NOT_FOUND", "Movement not found.", { ref });
     return row;
   }
@@ -296,7 +492,19 @@ export function createFinanceModule({ db, bus, setup }: Deps) {
     };
   }
 
-  return { recordTransaction, voidTransaction, getTransaction, listTransactions, summary, registerEventHandlers };
+  return {
+    recordTransaction,
+    voidTransaction,
+    getTransaction,
+    listTransactions,
+    summary,
+    addRecurring,
+    listRecurring,
+    upcomingRecurring,
+    cancelRecurring,
+    runDueRecurring,
+    registerEventHandlers,
+  };
 }
 
 export type FinanceModule = ReturnType<typeof createFinanceModule>;

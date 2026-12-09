@@ -13,6 +13,10 @@ The chat uses the newer Telegram bot features:
 - Charts you can tap: sales by day, best sellers, payment methods and busy hours.
 - A quick-sale register: tap the products, tap the payment method, done. It doesn't go through the model.
 - A morning briefing with yesterday's numbers, what runs out soon and costs that went up.
+- Restock orders split by supplier, with buttons to send each one by WhatsApp or Telegram.
+- Price changes in bulk ("raise paint 10% and round to 0.50"). The confirmation lists every old and new price.
+- Fixed expenses like rent or salaries that record themselves on their day.
+- Excel exports of the inventory, sales, income and expenses, or purchases, sent to the chat.
 - The Panel button opens the dashboard inside Telegram, signed in with your Telegram account.
 
 It works in Spanish and English, with any currency.

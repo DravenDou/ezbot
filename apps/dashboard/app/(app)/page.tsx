@@ -2,6 +2,7 @@ import { ArrowRight, PackageX, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { connection } from "next/server";
 import { ActivityFeed } from "@/components/activity-feed.tsx";
+import { ExportButton } from "@/components/export-button.tsx";
 import { FinanceChart, SalesTrend } from "@/components/charts.tsx";
 import { SalesHeatmap } from "@/components/heatmap.tsx";
 import { HourlyBars, TodayTotal } from "@/components/today-hero.tsx";
@@ -97,6 +98,12 @@ export default async function OverviewPage() {
             ) : (
               <p className="py-6 text-center text-[15px] text-ink-2">{d.noData}</p>
             )}
+            <div className="mt-4 flex justify-end">
+              <ExportButton
+                report="all"
+                labels={{ download: d.excelDownload, toChat: d.excelToChat, sending: d.excelSending, sent: d.excelSent, failed: d.excelFailed }}
+              />
+            </div>
           </Card>
         ) : null}
       </div>

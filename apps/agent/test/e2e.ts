@@ -75,10 +75,18 @@ const fake = createServer(async (req, res) => {
   }
   let method = /^\/bot[^/]+\/(\w+)/.exec(url)?.[1] ?? url;
   let body: any = {};
-  try {
-    body = raw.length > 0 ? JSON.parse(raw.toString()) : {};
-  } catch {
-    body = {};
+  const type = String(req.headers["content-type"] ?? "");
+  if (type.startsWith("multipart/form-data")) {
+    const form = await new Request("http://local", { method: "POST", headers: { "content-type": type }, body: new Uint8Array(raw) }).formData();
+    for (const [key, value] of form.entries()) {
+      body[key] = typeof value === "string" ? value : { name: value.name, size: value.size, head: Buffer.from(await value.slice(0, 2).arrayBuffer()).toString("latin1") };
+    }
+  } else {
+    try {
+      body = raw.length > 0 ? JSON.parse(raw.toString()) : {};
+    } catch {
+      body = {};
+    }
   }
   // Mensajes enriquecidos (sendRichMessage) cuentan como respuesta de texto: se registran como sendMessage.
   if (method === "sendRichMessage") {
@@ -94,7 +102,7 @@ const fake = createServer(async (req, res) => {
   }
   let result: unknown = true;
   if (method === "getFile") result = { file_id: body.file_id, file_path: "voice/file_1.oga" };
-  if (method === "sendMessage" || method === "editMessageText" || method === "sendWidget") {
+  if (method === "sendMessage" || method === "editMessageText" || method === "sendWidget" || method === "sendDocument") {
     call.messageId = ++messageId;
     result = { message_id: call.messageId, date: Math.floor(Date.now() / 1000), chat: { id: Number(body.chat_id), type: "private" }, text: body.text };
   }
@@ -278,12 +286,39 @@ try {
     check("record_sale returns the sale and a low-stock alert", /"ok":true/.test(sold) && /"lowStock":\[\{/.test(sold), sold);
     const blocked = await say(`mock: record_sale {"lines":[{"variantId":"${variantId}","quantity":5}]}`);
     check("sale without enough stock is blocked", /INSUFFICIENT_STOCK/.test(blocked), blocked);
+    const since = Date.now();
+    const orders = await say("mock: prepare_supplier_orders {}");
+    const order = await waitFor((c) => c.method === "sendMessage" && /Pedido para Ferrosur/.test(String(c.body.text)), since, 5000);
+    const share = order?.body.reply_markup?.inline_keyboard?.[0]?.[0]?.url ?? "";
+    check(
+      "supplier orders: one message per supplier with a WhatsApp button",
+      /"sent":1/.test(orders) && /Martillo de uña/.test(String(order?.body.text)) && /^https:\/\/wa\.me\/\?text=Hola%20Ferrosur/.test(share),
+      `${orders} | ${share.slice(0, 80)}`,
+    );
     const money = await say("mock: finance_summary {}");
     check("the sale is recorded as income", /"income":90/.test(money), money);
     const { result: voided } = await sayAndApprove('mock: void_sale {"last":true,"reason":"error de prueba"}');
     check("void_sale reverses the sale", /"status":"voided"/.test(voided), voided);
     const after = await say("mock: finance_summary {}");
     check("voided sale leaves no income", /"income":0/.test(after), after);
+  }
+
+  // Precios en bloque, gastos fijos y Excel
+  {
+    const preview = await say('mock: preview_price_change {"category":"Herramientas manuales","percent":10,"roundTo":0.5}');
+    check("price change preview does not save", /"changes":1/.test(preview) && /"newPrice":49\.5/.test(preview), preview);
+    const { prompt, result } = await sayAndApprove('mock: apply_price_change {"category":"Herramientas manuales","percent":10,"roundTo":0.5}');
+    check("price change asks first and applies", /\+10%/.test(prompt) && /"changed":1/.test(result), `${prompt} | ${result}`);
+    const fixed = await sayAndApprove('mock: add_recurring_expense {"description":"Alquiler del local","amount":2500,"category":"Alquiler","dayOfMonth":5}');
+    check("fixed expense is set up after approval", /Alquiler del local/.test(fixed.prompt) && /"nextOn":"\d{4}-\d{2}-05"/.test(fixed.result), `${fixed.prompt} | ${fixed.result}`);
+    const since = Date.now();
+    const exported = await say('mock: export_excel {"report":"all"}');
+    const file = await waitFor((c) => c.method === "sendDocument", since, 5000);
+    check(
+      "excel export arrives as a .xlsx file",
+      /"sent":true/.test(exported) && /^reporte_.*\.xlsx$/.test(String(file?.body.document?.name)) && file?.body.document?.head === "PK",
+      `${exported.slice(0, 160)} | ${JSON.stringify(file?.body ?? null).slice(0, 160)}`,
+    );
   }
 
   // Widgets: panel fijado y caja rápida (venta con un toque, por widget_query)
@@ -306,7 +341,8 @@ try {
     const answered = await waitFor((c) => c.method === "answerWidgetQuery", since, 10_000);
     check("a tap on the quick-sale widget records the sale", /"n":\d+/.test(String(answered?.body.data)), String(answered?.body.data ?? "no answer"));
     const money = await say("mock: finance_summary {}");
-    check("the quick sale is booked as income", /"income":45/.test(money), money);
+    // Precio ya subido 10% por apply_price_change (45 → 49,50).
+    check("the quick sale is booked as income at the new price", /"income":49.5/.test(money), money);
   }
 
   // Sin widgets (Telegram responde INPUT_MEDIA_WIDGET_NOT_ALLOWED): panel, gráficos y caja siguen en texto

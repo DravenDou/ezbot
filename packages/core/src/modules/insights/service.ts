@@ -2,7 +2,10 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Db, DbOrTx } from "../../shared/db.ts";
 import { round, toNumber } from "../../shared/numbers.ts";
 import { localDateParts } from "../../shared/text.ts";
+import { moneyFormat } from "../../money.ts";
+import { buildXlsx } from "../../shared/xlsx.ts";
 import type { SetupModule } from "../setup/index.ts";
+import { exportSheets, type ExportReport } from "./export.ts";
 
 type Deps = { db: Db; setup: SetupModule };
 
@@ -55,6 +58,22 @@ export type CostChange = {
 };
 
 export type QuickSaleProduct = { variantId: string; name: string; price: number; stock: number; unit: string };
+
+export type RestockLine = StockForecastItem & {
+  /** Cuánto pedir para cubrir `coverDays` días al ritmo de venta (y al menos el doble del mínimo). */
+  order: number;
+  /** Costo de la última compra (o el costo cargado en la variante). */
+  unitCost: number | null;
+  estimatedCost: number | null;
+};
+
+export type SupplierOrder = { supplier: string | null; lines: RestockLine[]; estimatedTotal: number | null };
+
+/** Cantidad a pedir: cubrir `coverDays` días de venta, o el doble del mínimo, lo que sea mayor. */
+export function orderQuantity(item: Pick<StockForecastItem, "stock" | "minStock" | "soldPerDay">, coverDays: number): number {
+  const target = Math.max(item.soldPerDay * coverDays, (item.minStock ?? 0) * 2, 1);
+  return Math.max(Math.ceil(target - item.stock), 1);
+}
 
 /**
  * Lecturas para gráficos, panel en vivo, caja rápida y briefing. Solo lee: nunca cambia datos.
@@ -292,6 +311,79 @@ export function createInsightsModule({ db, setup }: Deps) {
       .sort((a, b) => b.changePct - a.changePct);
   }
 
+  /**
+   * Qué pedir y a quién. Toma lo que se acaba en `horizon` días o está bajo el mínimo, calcula cuánto pedir
+   * y lo agrupa por proveedor: el de la última compra de cada variante o, si nunca se compró, el campo
+   * "proveedor"/"supplier" del producto. Lo que no tiene proveedor va en un grupo aparte, al final.
+   */
+  async function restockPlan(options: { horizon?: number; coverDays?: number } = {}, tx: DbOrTx = db): Promise<{ coverDays: number; orders: SupplierOrder[] }> {
+    const coverDays = options.coverDays ?? 14;
+    const forecast = await stockForecast({ horizon: options.horizon ?? 10 }, tx);
+    if (forecast.length === 0) return { coverDays, orders: [] };
+    const ids = sql.join(
+      forecast.map((f) => sql`${f.variantId}::uuid`),
+      sql`, `,
+    );
+    const sources = await rows<{ variant_id: string; supplier: string | null; unit_cost: string | null; product_supplier: string | null; cost: string | null }>(
+      sql`select v.id as variant_id, v.cost, last.supplier, last.unit_cost,
+                 nullif(trim(coalesce(pr.attributes->>'proveedor', pr.attributes->>'supplier', '')), '') as product_supplier
+          from inventory.variants v join inventory.products pr on pr.id = v.product_id
+          left join lateral (
+            select p.supplier, l.unit_cost from inventory.purchase_lines l join inventory.purchases p on p.id = l.purchase_id
+            where l.variant_id = v.id and p.status = 'active'
+            order by (p.supplier is null), p.occurred_on desc, p.created_at desc limit 1
+          ) last on true
+          where v.id in (${ids})`,
+      tx,
+    );
+    const byVariant = new Map(sources.map((r) => [r.variant_id, r]));
+    const groups = new Map<string, SupplierOrder>();
+    for (const item of forecast) {
+      const source = byVariant.get(item.variantId);
+      const supplier = source?.supplier?.trim() || source?.product_supplier || null;
+      const unitCost = source?.unit_cost != null ? toNumber(source.unit_cost) : source?.cost != null ? toNumber(source.cost) : null;
+      const order = orderQuantity(item, coverDays);
+      const key = supplier?.toLowerCase() ?? "";
+      const group = groups.get(key) ?? { supplier, lines: [], estimatedTotal: null };
+      group.lines.push({ ...item, order, unitCost, estimatedCost: unitCost === null ? null : round(unitCost * order, 2) });
+      groups.set(key, group);
+    }
+    const orders = [...groups.values()].map((g) => {
+      const costs = g.lines.map((l) => l.estimatedCost);
+      return { ...g, estimatedTotal: costs.some((c) => c !== null) ? round(costs.reduce<number>((a, c) => a + (c ?? 0), 0), 2) : null };
+    });
+    orders.sort((a, b) => (a.supplier === null ? 1 : 0) - (b.supplier === null ? 1 : 0) || (b.estimatedTotal ?? 0) - (a.estimatedTotal ?? 0));
+    return { coverDays, orders };
+  }
+
+  /**
+   * Libro de Excel con el inventario, las ventas, los ingresos y gastos o las compras (o todo, una hoja por cada uno).
+   * Sin fechas: el mes en curso. El inventario es siempre el actual.
+   */
+  async function exportXlsx(report: ExportReport, range: { from?: string; to?: string } = {}, tx: DbOrTx = db) {
+    const { config, tz, today } = await context(tx);
+    const from = range.from ?? `${today.slice(0, 7)}-01`;
+    const to = range.to ?? today;
+    const sheets = await exportSheets({ setup, tx, tz, locale: config.locale }, report, { from, to });
+    const es = config.locale !== "en";
+    const names: Record<ExportReport, string> = {
+      inventory: es ? "inventario" : "inventory",
+      sales: es ? "ventas" : "sales",
+      finance: es ? "ingresos-y-gastos" : "income-and-expenses",
+      purchases: es ? "compras" : "purchases",
+      all: es ? "reporte" : "report",
+    };
+    const period = report === "inventory" ? today : from === to ? from : `${from}_${to}`;
+    const file = buildXlsx(sheets, { currency: moneyFormat(config).c, dateFormat: config.locale === "en" ? "mm/dd/yyyy" : "dd/mm/yyyy" });
+    return {
+      filename: `${names[report]}_${period}.xlsx`,
+      file,
+      from,
+      to,
+      sheets: sheets.map((s) => ({ name: s.name, rows: s.rows.length })),
+    };
+  }
+
   /** Productos para la caja rápida: los más vendidos en 30 días y, si faltan, los demás con precio y stock. */
   async function quickSaleProducts(limit = 12, tx: DbOrTx = db): Promise<QuickSaleProduct[]> {
     const { tz, today } = await context(tx);
@@ -329,6 +421,8 @@ export function createInsightsModule({ db, setup }: Deps) {
     stockForecast,
     deadStock,
     costChanges,
+    restockPlan,
+    exportXlsx,
     quickSaleProducts,
   };
 }

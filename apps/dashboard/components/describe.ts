@@ -32,6 +32,18 @@ export function describeEvent(type: string, data: D, locale: string, currency: s
       return { text: es ? `Producto creado: ${data.name}${data.variantCount > 1 ? ` (${data.variantCount} variantes)` : ""}` : `Product created: ${data.name}${data.variantCount > 1 ? ` (${data.variantCount} variants)` : ""}`, tone: "stock" };
     case "product.updated":
       return { text: es ? `Producto actualizado: ${data.name}` : `Product updated: ${data.name}`, tone: "stock" };
+    case "prices.changed": {
+      const how =
+        data.basis === "cost"
+          ? es
+            ? `costo + ${data.percent ?? 0}%`
+            : `cost + ${data.percent ?? 0}%`
+          : [data.percent ? `${data.percent > 0 ? "+" : ""}${data.percent}%` : "", data.amount ? `${data.amount > 0 ? "+" : "−"}${m(Math.abs(data.amount))}` : ""]
+              .filter(Boolean)
+              .join(" ") || (es ? "redondeo" : "rounding");
+      const scope = data.scope ? ` · ${data.scope}` : "";
+      return { text: es ? `Precios actualizados: ${data.count} (${how})${scope}` : `Prices updated: ${data.count} (${how})${scope}`, tone: "stock" };
+    }
     case "stock.adjusted": {
       const sign = data.delta > 0 ? "+" : "";
       return { text: `${data.productName}${variantSuffix(data.variantLabel)}: ${sign}${quantity(data.delta, locale)} → ${quantity(data.stockAfter, locale)}${data.reason ? ` (${data.reason})` : ""}`, tone: "stock" };
@@ -53,6 +65,15 @@ export function describeEvent(type: string, data: D, locale: string, currency: s
         text: `${data.kind === "income" ? (es ? "Ingreso" : "Income") : es ? "Gasto" : "Expense"} · ${data.categoryName}: ${m(data.amount)}${data.description ? ` (${data.description})` : ""}`,
         tone: "money",
       };
+    case "recurring.added":
+      return {
+        text: es
+          ? `Nuevo gasto fijo: ${data.description} · ${m(data.amount)} ${data.frequency === "weekly" ? "cada semana" : "cada mes"}`
+          : `New fixed expense: ${data.description} · ${m(data.amount)} ${data.frequency === "weekly" ? "every week" : "every month"}`,
+        tone: "money",
+      };
+    case "recurring.cancelled":
+      return { text: es ? `Gasto fijo cancelado: ${data.description}` : `Fixed expense cancelled: ${data.description}`, tone: "void" };
     case "transaction.voided":
       return { text: es ? `Movimiento anulado · ${m(data.amount)}` : `Movement voided · ${m(data.amount)}`, tone: "void" };
     default:

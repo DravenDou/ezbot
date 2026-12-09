@@ -42,7 +42,7 @@ export function ActivityFeed({
     return [...events, ...initial]
       .filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true)))
       // Los ingresos/gastos que generan ventas y compras ya se ven en su propio evento.
-      .filter((e) => !(e.type === "transaction.recorded" && e.data?.source !== "manual"))
+      .filter((e) => !(e.type === "transaction.recorded" && (e.data?.source === "sale" || e.data?.source === "purchase")))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id)
       .slice(0, 60);
   }, [events, initial]);

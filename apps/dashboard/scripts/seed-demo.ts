@@ -38,7 +38,7 @@ await setup.applyTemplate({ type: "hardware_store", locale: "es", currency: "BOB
 const catalog = [
   { name: "Martillo de uña 16 oz", category: "Herramientas manuales", unit: "unidad", price: 65, cost: 42, stock: 26, attributes: { brand: "Stanley", material: "acero" } },
   { name: "Destornillador plano 1/4", category: "Herramientas manuales", unit: "unidad", price: 18, cost: 10, stock: 40, attributes: { brand: "Truper", material: "acero" } },
-  { name: "Alicate universal 8", category: "Herramientas manuales", unit: "unidad", price: 48, cost: 30, stock: 4, attributes: { brand: "Truper", material: "acero" } },
+  { name: "Alicate universal 8", category: "Herramientas manuales", unit: "unidad", price: 48, cost: 30, stock: 2, attributes: { brand: "Truper", material: "acero" } },
   { name: "Taladro percutor 650W", category: "Herramientas eléctricas", unit: "unidad", price: 420, cost: 310, stock: 4, attributes: { brand: "Bosch" } },
   { name: "Tornillo autorroscante", category: "Tornillería y fijaciones", unit: "caja", price: 22, cost: 12, attributes: { material: "galvanizado" }, variants: [
     { options: { size: '1"' }, stock: 90 },
@@ -46,17 +46,17 @@ const catalog = [
     { options: { size: '2"' }, stock: 70 },
   ] },
   { name: "Pintura látex blanco", category: "Pinturas y accesorios", unit: "galón", price: 95, cost: 68, stock: 18, attributes: { brand: "Monopol" } },
-  { name: "Rodillo de pintura 9", category: "Pinturas y accesorios", unit: "unidad", price: 28, cost: 16, stock: 20 },
+  { name: "Rodillo de pintura 9", category: "Pinturas y accesorios", unit: "unidad", price: 28, cost: 16, stock: 14 },
   { name: "Cable eléctrico 2.5 mm", category: "Electricidad", unit: "metro", price: 6.5, cost: 4, stock: 300, attributes: { material: "cobre" } },
   { name: "Foco LED 12W", category: "Electricidad", unit: "unidad", price: 15, cost: 8, stock: 45 },
   { name: "Tubo PVC 1/2", category: "Plomería", unit: "unidad", price: 24, cost: 15, stock: 34, attributes: { material: "PVC" } },
-  { name: "Llave de paso 1/2", category: "Plomería", unit: "unidad", price: 38, cost: 22, stock: 24, attributes: { material: "bronce" } },
+  { name: "Llave de paso 1/2", category: "Plomería", unit: "unidad", price: 38, cost: 22, stock: 14, attributes: { material: "bronce" } },
   { name: "Cemento 50 kg", category: "Construcción", unit: "bolsa", price: 58, cost: 49, stock: 40 },
-  { name: "Silicona transparente", category: "Adhesivos y selladores", unit: "unidad", price: 26, cost: 15, stock: 20 },
-  { name: "Guantes de trabajo", category: "Seguridad (EPP)", unit: "par", price: 20, cost: 11, stock: 24 },
+  { name: "Silicona transparente", category: "Adhesivos y selladores", unit: "unidad", price: 26, cost: 15, stock: 8 },
+  { name: "Guantes de trabajo", category: "Seguridad (EPP)", unit: "par", price: 20, cost: 11, stock: 12 },
 ];
 
-const products = [];
+const products: Awaited<ReturnType<typeof inventory.createProduct>>[] = [];
 for (const item of catalog) products.push(await inventory.createProduct(item));
 const variants = products.flatMap((p) => p.variants.map((v) => ({ product: p, variant: v })));
 const sellable = variants.filter(({ product }) => !product.name.startsWith("Taladro"));
@@ -67,6 +67,24 @@ const dayOffset = (offset: number) => {
   return new Date(Date.UTC(y!, m! - 1, d! - offset)).toISOString().slice(0, 10);
 };
 const at = (day: string, hour: number, minute: number) => `${day} ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00`;
+
+// Compras de hace 20 días: cada producto queda con su proveedor (así /pedido arma un pedido por proveedor).
+// El stock inicial de esos productos ya descuenta lo comprado: el resultado es el mismo stock de siempre.
+const earlier = [
+  { supplier: "Importadora El Sol", invoiceNumber: "ES-3310", lines: [[2, 2, 29], [10, 10, 22], [13, 12, 11]] },
+  { supplier: "Distribuidora Ferrosur", invoiceNumber: "F-00790", lines: [[6, 6, 16], [12, 12, 15]] },
+] as const;
+for (const order of earlier) {
+  const recorded = await inventory.recordPurchase({
+    supplier: order.supplier,
+    invoiceNumber: order.invoiceNumber,
+    occurredOn: dayOffset(20),
+    paymentMethod: "Transferencia",
+    lines: order.lines.map(([index, quantity, unitCost]) => ({ variantId: products[index]!.variants[0]!.id, quantity, unitCost })),
+  });
+  for (const [index, quantity] of order.lines) products[index]!.variants[0]!.stock += quantity;
+  await db.execute(`update activity.activity_log set created_at = '${at(dayOffset(20), 10, 30)}'::timestamp at time zone '${TZ}' where data->>'purchaseId' = '${recorded.id}'`);
+}
 
 // Compra de reposición hace 12 días.
 const purchase = await inventory.recordPurchase({

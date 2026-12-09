@@ -14,9 +14,10 @@ test("number columns of a table are right-aligned and the table is kept apart fr
   );
 });
 
-test("an alignment chosen by the model is kept", () => {
-  const input = "| A | B |\n|:-:|---|\n| 1 | x |";
-  assert.equal(richMarkdown(input), input);
+test("a centered column is kept; the rest follow their content even if the model aligned them", () => {
+  assert.equal(richMarkdown("| A | B |\n|:-:|---|\n| 1 | x |"), "| A | B |\n|:-:|:--|\n| 1 | x |");
+  const sales = richMarkdown("| # | Productos | Total |\n|:--|--:|--:|\n| 53 | Cemento 50 kg | Bs 174,00 |\n| 54 | Martillo | Bs 65,00 |");
+  assert.match(sales, /\|--:\|:--\|--:\|/);
 });
 
 test("money in other currencies counts as a number", () => {

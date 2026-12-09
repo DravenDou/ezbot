@@ -3,7 +3,8 @@ import { COMMAND_MENU } from "./command-menu.ts";
 import { core } from "./core.ts";
 import { type Locale, refreshLocale, t } from "./locale.ts";
 import { pinPanel, sendChart, sendQuickSale } from "./widgets/send.ts";
-import { restockMarkdown, sendRich } from "./widgets/queries.ts";
+import { sendSupplierOrders } from "./orders.ts";
+import { sendRich } from "./widgets/queries.ts";
 
 /**
  * Comandos del menú del bot. Se atienden directo (sin pasar por el modelo): son instantáneos.
@@ -23,7 +24,7 @@ export async function runCommand(text: string | undefined, chatId: string): Prom
   try {
     if (command === "panel") await pinPanel(chatId);
     if (command === "graficos") await sendChart(chatId, "d", 30);
-    if (command === "pedido") await sendRich(chatId, await restockMarkdown());
+    if (command === "pedido") await sendSupplierOrders(chatId);
     if (command === "caja" && (await sendQuickSale(chatId)) === null) {
       await sendRich(chatId, t("Todavía no hay productos con precio y stock mayor a 0 para la caja.", "There are no products with a price and stock above 0 for the register yet."));
     }

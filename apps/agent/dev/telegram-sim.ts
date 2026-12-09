@@ -48,7 +48,7 @@ const redact = (s: string) => secrets.reduce((acc, value) => acc.split(value).jo
 
 type Keyboard = { text: string; callback_data: string; style?: string }[][] | null;
 type ChatEvent =
-  | { type: "bot"; id: number; text: string; markdown?: boolean; keyboard: Keyboard; forceReply: boolean }
+  | { type: "bot"; id: number; text: string; markdown?: boolean; keyboard: Keyboard; forceReply: boolean; document?: { name: string; size: number; url: string } | null }
   | { type: "edit"; id: number; text?: string; keyboard: Keyboard }
   | { type: "user"; id: number; text?: string; photo?: string; voice?: { url: string; duration: number }; replyTo?: number; reaction?: string | null }
   | { type: "draft"; draftId: number; text: string; markdown?: boolean }
@@ -182,6 +182,15 @@ async function botApi(method: string, body: any, res: ServerResponse) {
       emit({ type: "bot", id, text: markdown, markdown: true, keyboard: keyboardOf(body.reply_markup), forceReply: false });
       return json(res, 200, { ok: true, result: { message_id: id, date: now, chat } });
     }
+    case "sendDocument": {
+      const id = nextMessageId++;
+      const document = typeof body.document === "object" ? body.document : null;
+      emit({ type: "bot", id, text: String(body.caption ?? ""), document, keyboard: keyboardOf(body.reply_markup), forceReply: false });
+      return json(res, 200, {
+        ok: true,
+        result: { message_id: id, date: now, chat, document: document ? { file_name: document.name, file_size: document.size } : undefined },
+      });
+    }
     case "sendMessageDraft":
     case "sendRichMessageDraft": {
       const markdown = method === "sendRichMessageDraft";
@@ -246,10 +255,24 @@ const server = createServer(async (req, res) => {
     if (api) {
       const raw = await readBody(req);
       let body: any = {};
-      try {
-        body = raw.length > 0 ? JSON.parse(raw.toString()) : Object.fromEntries(url.searchParams);
-      } catch {
-        body = {};
+      const type = String(req.headers["content-type"] ?? "");
+      if (type.startsWith("multipart/form-data")) {
+        // Subida de archivos (sendDocument): los campos de texto quedan en body, el archivo se guarda para descargarlo.
+        const form = await new Request("http://local", { method: "POST", headers: { "content-type": type }, body: new Uint8Array(raw) }).formData();
+        for (const [key, value] of form.entries()) {
+          if (typeof value === "string") body[key] = value;
+          else {
+            const filePath = `documents/${Date.now()}-${value.name}`;
+            files.set(filePath, { bytes: Buffer.from(await value.arrayBuffer()), type: value.type || "application/octet-stream" });
+            body[key] = { name: value.name, size: value.size, url: `/files/${encodeURIComponent(filePath)}` };
+          }
+        }
+      } else {
+        try {
+          body = raw.length > 0 ? JSON.parse(raw.toString()) : Object.fromEntries(url.searchParams);
+        } catch {
+          body = {};
+        }
       }
       return await botApi(api[1]!, body, res);
     }

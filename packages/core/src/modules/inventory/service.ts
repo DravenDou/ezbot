@@ -68,6 +68,50 @@ export type LowStockItem = {
   unit: string;
 };
 
+/** Qué precios cambiar y cómo. Sin categoría, texto ni ids: todo el catálogo. */
+export type PriceChangeInput = {
+  category?: string | null;
+  /** Texto del nombre del producto (búsqueda por parecido). */
+  query?: string | null;
+  productIds?: string[];
+  variantIds?: string[];
+  /** price: sobre el precio actual. cost: sobre el costo (percent es el margen sobre el costo). */
+  basis?: "price" | "cost";
+  /** 10 = +10 %, -5 = -5 %. */
+  percent?: number | null;
+  /** Monto fijo que se suma (o resta) después del porcentaje. */
+  amount?: number | null;
+  /** Lleva el precio al múltiplo más cercano (0.5, 1, 0.1). */
+  roundTo?: number | null;
+};
+
+export type PriceChangeLine = {
+  variantId: string;
+  product: string;
+  /** null en los productos sin variantes. */
+  variant: string | null;
+  cost: number | null;
+  oldPrice: number | null;
+  newPrice: number;
+};
+
+export type PriceChangePlan = {
+  lines: PriceChangeLine[];
+  /** Variantes que no se pueden calcular (sin precio o sin costo). */
+  skipped: { product: string; variant: string | null; reason: "no_price" | "no_cost" | "not_positive" }[];
+  /** Cuántas quedan con el mismo precio. */
+  unchanged: number;
+};
+
+/** Aplica el cambio a un precio. null si no se puede (falta la base) o el resultado no es positivo. */
+export function computePrice(base: number, change: Pick<PriceChangeInput, "percent" | "amount" | "roundTo">): number | null {
+  let price = base * (1 + (change.percent ?? 0) / 100) + (change.amount ?? 0);
+  const step = change.roundTo ?? 0;
+  if (step > 0) price = Math.round(round(price / step, 6)) * step;
+  price = round(price, 2);
+  return price > 0 ? price : null;
+}
+
 export type ResolvedLine = {
   variantId: string;
   productId: string;
@@ -641,6 +685,80 @@ export function createInventoryModule({ db, bus, setup }: Deps) {
     if (!variant.isLow) await tx.update(variants).set({ lowStockAlertedAt: null }).where(eq(variants.id, variantId));
   }
 
+  /** Calcula el cambio de precios sin guardarlo (para mostrarlo antes de aplicarlo). */
+  async function planPriceChange(input: PriceChangeInput, tx: DbOrTx = db): Promise<PriceChangePlan> {
+    if (!input.percent && !input.amount && !input.roundTo) throw new DomainError("VALIDATION", "Give a percent, an amount or a rounding step.");
+    if (input.roundTo !== undefined && input.roundTo !== null && !(input.roundTo > 0)) throw new DomainError("VALIDATION", "roundTo must be positive.");
+    const basis = input.basis ?? "price";
+    const category = input.category ? await setup.resolveCategory("inventory", input.category, tx) : null;
+    let productIds = input.productIds?.length ? input.productIds : null;
+    if (input.query?.trim()) {
+      // Solo coincidencias claras: un cambio en bloque no debe arrastrar productos parecidos por casualidad.
+      const found = (await searchProducts(input.query, { limit: 60 }, tx)).filter((p) => p.score >= 0.4);
+      const ids = found.map((p) => p.id);
+      productIds = productIds ? productIds.filter((id) => ids.includes(id)) : ids;
+      if (productIds.length === 0) throw new DomainError("NOT_FOUND", "No products match that name.", { query: input.query });
+    }
+    const rows = await tx
+      .select({ id: variants.id, product: products.name, label: variants.label, price: variants.price, cost: variants.cost })
+      .from(variants)
+      .innerJoin(products, eq(products.id, variants.productId))
+      .where(
+        and(
+          eq(products.archived, false),
+          category ? eq(products.categoryId, category.id) : undefined,
+          productIds ? inArray(products.id, productIds) : undefined,
+          input.variantIds?.length ? inArray(variants.id, input.variantIds) : undefined,
+        ),
+      )
+      .orderBy(asc(products.name), asc(variants.label));
+    const plan: PriceChangePlan = { lines: [], skipped: [], unchanged: 0 };
+    for (const r of rows) {
+      const variant = r.label === SINGLE_LABEL.es || r.label === SINGLE_LABEL.en ? null : r.label;
+      const oldPrice = toNullableNumber(r.price);
+      const cost = toNullableNumber(r.cost);
+      const base = basis === "cost" ? cost : oldPrice;
+      if (base === null) {
+        plan.skipped.push({ product: r.product, variant, reason: basis === "cost" ? "no_cost" : "no_price" });
+        continue;
+      }
+      const newPrice = computePrice(base, input);
+      if (newPrice === null) {
+        plan.skipped.push({ product: r.product, variant, reason: "not_positive" });
+        continue;
+      }
+      if (newPrice === oldPrice) {
+        plan.unchanged++;
+        continue;
+      }
+      plan.lines.push({ variantId: r.id, product: r.product, variant, cost, oldPrice, newPrice });
+    }
+    return plan;
+  }
+
+  /** Aplica el cambio de precios de una vez: todo o nada. */
+  async function applyPriceChange(input: PriceChangeInput, outerTx?: Tx): Promise<PriceChangePlan> {
+    return inTx(db, outerTx, async (tx) => {
+      await setup.requireModule("inventory", tx);
+      const plan = await planPriceChange(input, tx);
+      if (plan.lines.length === 0) return plan;
+      await lockVariants(
+        tx,
+        plan.lines.map((l) => l.variantId),
+      );
+      for (const line of plan.lines) await tx.update(variants).set({ price: money(line.newPrice) }).where(eq(variants.id, line.variantId));
+      await bus.publish(tx, "prices.changed", {
+        count: plan.lines.length,
+        basis: input.basis ?? "price",
+        percent: input.percent ?? null,
+        amount: input.amount ?? null,
+        roundTo: input.roundTo ?? null,
+        scope: input.category ?? input.query ?? null,
+      });
+      return plan;
+    });
+  }
+
   async function lockVariants(tx: Tx, ids: string[]) {
     const rows = await tx.select().from(variants).where(inArray(variants.id, ids)).orderBy(asc(variants.id)).for("update");
     const map = new Map(rows.map((r) => [r.id, r]));
@@ -684,6 +802,8 @@ export function createInventoryModule({ db, bus, setup }: Deps) {
     addVariants,
     updateProduct,
     updateVariant,
+    planPriceChange,
+    applyPriceChange,
     adjustStock,
     recordPurchase,
     voidPurchase,

@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
+import { ExportButton } from "@/components/export-button.tsx";
 import { InventoryView, type InventoryProduct } from "@/components/inventory-view.tsx";
 import { loadInventory } from "@/lib/data.ts";
 import { t } from "@/lib/i18n.ts";
@@ -39,7 +40,13 @@ export default async function InventoryPage({ searchParams }: { searchParams: Se
 
   return (
     <div className="space-y-3 sm:space-y-6">
-      <h1 className="px-1 text-2xl font-semibold tracking-tight sm:px-0 sm:text-[28px]">{d.inventory}</h1>
+      <div className="flex items-center justify-between gap-3 px-1 sm:px-0">
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">{d.inventory}</h1>
+        <ExportButton
+          report="inventory"
+          labels={{ download: d.excel, toChat: d.excel, sending: d.excelSending, sent: d.excelSent, failed: d.excelFailed }}
+        />
+      </div>
       <InventoryView
         products={rows}
         categories={categories.map((c) => ({ id: c.id, name: c.name }))}

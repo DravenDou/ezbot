@@ -22,6 +22,15 @@ export type DomainEvents = {
   "field.option_added": { fieldId: string; entity: string; key: string; option: string };
   "product.created": { productId: string; name: string; variantCount: number };
   "product.updated": { productId: string; name: string; changes: Record<string, unknown> };
+  "prices.changed": {
+    count: number;
+    basis: "price" | "cost";
+    percent: number | null;
+    amount: number | null;
+    roundTo: number | null;
+    /** Categoría o texto que eligió los productos; null si fue todo el catálogo. */
+    scope: string | null;
+  };
   "stock.adjusted": {
     variantId: string;
     productName: string;
@@ -62,6 +71,15 @@ export type DomainEvents = {
     description: string | null;
     source: string;
   };
+  "recurring.added": {
+    recurringId: string;
+    kind: "income" | "expense";
+    amount: number;
+    description: string;
+    frequency: string;
+    nextOn: string;
+  };
+  "recurring.cancelled": { recurringId: string; description: string; amount: number };
   "transaction.voided": { transactionId: string; kind: "income" | "expense"; amount: number; reason: string | null };
 };
 

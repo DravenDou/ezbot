@@ -1,16 +1,10 @@
 import { defineDynamic, defineTool, type DynamicToolResult } from "eve/tools";
 import { z } from "zod";
+import { chatOf } from "../lib/chat.ts";
 import { core } from "../lib/core.ts";
 import { plain, run } from "../lib/result.ts";
 import { chartState } from "../lib/widgets/data.ts";
 import { pinPanel, sendChart, sendQuickSale, type Sent } from "../lib/widgets/send.ts";
-
-/** Chat de Telegram de la conversación actual (o el del dueño si la herramienta corre fuera de Telegram). */
-async function chatOf(ctx: { channel?: { metadata?: Record<string, unknown> } }): Promise<string | null> {
-  const fromChannel = ctx.channel?.metadata?.chatId;
-  if (typeof fromChannel === "string" && fromChannel) return fromChannel;
-  return (await core().setup.getBusiness())?.ownerChatId ?? null;
-}
 
 const CHART_KINDS = { sales_by_day: "d", top_products: "p", payment_methods: "m", busy_hours: "h" } as const;
 

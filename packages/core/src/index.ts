@@ -51,3 +51,4 @@ export * from "./modules/finance/index.ts";
 export * from "./modules/activity/index.ts";
 export * from "./modules/insights/index.ts";
 export * from "./money.ts";
+export { buildXlsx, type XlsxSheet, type XlsxColumn, type XlsxCell } from "./shared/xlsx.ts";

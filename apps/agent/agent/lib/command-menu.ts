@@ -5,12 +5,12 @@ export const COMMAND_MENU: Record<"es" | "en", { command: string; description: s
     { command: "panel", description: "📌 Fijar el panel de hoy" },
     { command: "caja", description: "🧾 Caja: lo más vendido y sus precios" },
     { command: "graficos", description: "📈 Gráficos de ventas" },
-    { command: "pedido", description: "📦 Qué reponer y cuánto pedir" },
+    { command: "pedido", description: "🛒 Pedidos por proveedor, listos para enviar" },
   ],
   en: [
     { command: "panel", description: "📌 Pin today's panel" },
     { command: "caja", description: "🧾 Register: best sellers and prices" },
     { command: "graficos", description: "📈 Sales charts" },
-    { command: "pedido", description: "📦 What to restock and how much" },
+    { command: "pedido", description: "🛒 Orders by supplier, ready to send" },
   ],
 };

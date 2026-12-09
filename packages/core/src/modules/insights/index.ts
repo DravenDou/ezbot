@@ -9,4 +9,8 @@ export {
   type StockForecastItem,
   type CostChange,
   type QuickSaleProduct,
+  type RestockLine,
+  type SupplierOrder,
+  orderQuantity,
 } from "./service.ts";
+export type { ExportReport } from "./export.ts";

@@ -188,6 +188,45 @@
         cursor: pointer;
         font-weight: 500;
       }
+      .kb-link {
+        font-size: 14px;
+        color: var(--accent);
+        background: var(--kb);
+        border-radius: 8px;
+        padding: 8px 10px;
+        font-weight: 500;
+        text-align: center;
+        text-decoration: none;
+      }
+      .kb-link:hover {
+        background: var(--kb-hover);
+      }
+      .doc {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        color: inherit;
+        text-decoration: none;
+        margin-bottom: 4px;
+      }
+      .doc-icon {
+        display: grid;
+        place-items: center;
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        background: #1f8f4e;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .doc b {
+        display: block;
+        font-weight: 600;
+      }
+      .doc small {
+        opacity: 0.7;
+      }
       .kb button:hover:not(:disabled) {
         background: var(--kb-hover);
       }
@@ -779,6 +818,17 @@ setTimeout(function(){fire('activated')},500)})();`;
           const line = document.createElement("div");
           line.className = "kb-row";
           for (const button of buttons) {
+            if (button.url) {
+              // Botones con enlace (compartir por WhatsApp o Telegram): se abren en otra pestaña.
+              const link = document.createElement("a");
+              link.className = "kb-link";
+              link.href = button.url;
+              link.target = "_blank";
+              link.rel = "noopener";
+              link.textContent = `${button.text} ↗`;
+              line.append(link);
+              continue;
+            }
             const el = document.createElement("button");
             el.type = "button";
             el.textContent = button.text;
@@ -816,6 +866,17 @@ setTimeout(function(){fire('activated')},500)})();`;
             bubble.append(text, meta);
             const entry = { id: event.id, row, bubble, text, kb: null };
             rows.set(event.id, entry);
+            if (event.document) {
+              const file = document.createElement("a");
+              file.className = "doc";
+              file.href = event.document.url;
+              file.download = event.document.name;
+              const size = event.document.size > 1024 ? `${Math.round(event.document.size / 1024)} KB` : `${event.document.size} B`;
+              file.innerHTML = `<span class="doc-icon" aria-hidden="true">XLS</span><span><b></b><small></small></span>`;
+              file.querySelector("b").textContent = event.document.name;
+              file.querySelector("small").textContent = size;
+              bubble.prepend(file);
+            }
             setBotText(entry, event.text, event.markdown);
             renderKeyboard(entry, event.keyboard);
             if (event.forceReply && live) startReply(event.id, event.text);

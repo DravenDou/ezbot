@@ -2,6 +2,7 @@ import { isDomainError } from "@eveproy/core";
 import { callBot } from "../bot.ts";
 import { core } from "../core.ts";
 import { refreshLocale, t } from "../locale.ts";
+import { sendSupplierOrders } from "../orders.ts";
 import { chartState, posState, type ChartKind } from "./data.ts";
 import { sendRich } from "./fallback.ts";
 import { pinPanel, refreshPanel, sendChart, sendQuickSale, updateWidget } from "./send.ts";
@@ -21,62 +22,6 @@ async function answer(query: WidgetQuery, data = "") {
 
 /** Mensaje enriquecido con texto plano de respaldo. */
 export { sendRich };
-
-/** "1 unidad" / "18 unidades", "4 pares", "12 boxes". Las abreviaturas (kg, m, lt.) no cambian. */
-function withUnit(quantity: number, unit: string, locale: string): string {
-  if (quantity === 1 || unit.length <= 2 || /[^a-záéíóúñü ]/i.test(unit)) return `${quantity} ${unit}`;
-  const plural =
-    locale === "en"
-      ? /(s|x|z|ch|sh)$/i.test(unit)
-        ? `${unit}es`
-        : /[^aeiou]y$/i.test(unit)
-          ? `${unit.slice(0, -1)}ies`
-          : `${unit}s`
-      : /[aeiouáéó]$/i.test(unit)
-        ? `${unit}s`
-        : /z$/i.test(unit)
-          ? `${unit.slice(0, -1)}ces`
-          : /s$/i.test(unit)
-            ? unit
-            : // galón → galones: la tilde de la última sílaba se pierde al sumar una.
-              `${unit.replace(/[áéíóú](?=[nl]$)/i, (v) => v.normalize("NFD").slice(0, 1))}es`;
-  return `${quantity} ${plural}`;
-}
-
-/** Qué reponer y cuánto pedir para cubrir ~14 días de ventas (o el doble del mínimo si no se vende). */
-export async function restockMarkdown(): Promise<string> {
-  const c = core();
-  const config = await c.setup.requireBusiness();
-  const forecast = await c.insights.stockForecast({ horizon: 10 });
-  if (forecast.length === 0) return t("✅ No hay nada urgente por reponer.", "✅ Nothing urgent to restock.");
-  const rows = forecast.slice(0, 15).map((f) => {
-    const target = Math.max(f.soldPerDay * 14, (f.minStock ?? 0) * 2, 1);
-    const order = Math.max(Math.ceil(target - f.stock), 1);
-    const when =
-      f.stock <= 0
-        ? t("agotado", "out of stock")
-        : f.daysLeft === null
-          ? t("bajo el mínimo", "below minimum")
-          : f.daysLeft < 1
-            ? t("hoy", "today")
-            : Math.round(f.daysLeft) === 1
-              ? t("1 día", "1 day")
-              : `${Math.round(f.daysLeft)} ${t("días", "days")}`;
-    return `| ${f.name} | ${f.stock} | ${when} | **${withUnit(order, f.unit, config.locale)}** |`;
-  });
-  return [
-    `### ${t("🧾 Lista de pedido", "🧾 Restock list")}`,
-    "",
-    `| ${t("Producto", "Product")} | ${t("Stock", "Stock")} | ${t("Se acaba", "Runs out")} | ${t("Pedir", "Order")} |`,
-    "|:--|--:|:--|--:|",
-    ...rows,
-    "",
-    t(
-      "_Cantidades para cubrir unas 2 semanas al ritmo de venta actual._",
-      "_Quantities to cover about 2 weeks at the current sales pace._",
-    ),
-  ].join("\n");
-}
 
 /** Venta desde la caja rápida: "s:<medio>:<i>x<cantidad>,…" con índices de la lista del widget. */
 async function quickSale(query: WidgetQuery, chatId: string, messageId: string, payload: string) {
@@ -134,7 +79,7 @@ export async function handleWidgetQuery(query: WidgetQuery, allowed: Set<string>
         await answer(query);
         if (arg === "ch") return void (await sendChart(chatId, "d", 7));
         if (arg === "pos") return void (await sendQuickSale(chatId));
-        if (arg === "lo") return sendRich(chatId, await restockMarkdown());
+        if (arg === "lo") return void (await sendSupplierOrders(chatId));
         if (arg === "pin") return void (await pinPanel(chatId));
         return;
       case "ch": {
@@ -149,7 +94,7 @@ export async function handleWidgetQuery(query: WidgetQuery, allowed: Set<string>
         return quickSale(query, chatId, messageId, arg);
       case "bf":
         await answer(query);
-        if (arg === "po") return sendRich(chatId, await restockMarkdown());
+        if (arg === "po") return void (await sendSupplierOrders(chatId));
         if (arg === "ch") return void (await sendChart(chatId, "d", 30));
         return;
       default:
