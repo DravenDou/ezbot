@@ -6,10 +6,21 @@ Made with [eve](https://eve.dev) for the eve Builder Challenge.
 
 Example: "vendí 2 martillos, pagaron con QR" records the sale, takes the hammers out of stock, books the income and tells you if hammers are running low.
 
+The chat uses the newer Telegram bot features:
+
+- Replies stream in while the agent works, and you can see the step it is on.
+- A pinned "today" panel that updates by itself after every sale.
+- Charts you can tap: sales by day, best sellers, payment methods and busy hours.
+- A quick-sale register: tap the products, tap the payment method, done. It doesn't go through the model.
+- A morning briefing with yesterday's numbers, what runs out soon and costs that went up.
+- The Panel button opens the dashboard inside Telegram, signed in with your Telegram account.
+
+It works in Spanish and English, with any currency.
+
 ## What's in the repo
 
 - `packages/core`: the business logic. Five modules (setup, inventory, sales, finance, activity), each with its own Postgres schema. Modules talk to each other through events that run inside the same transaction, so a sale and its income entry are saved together or not at all.
-- `apps/agent`: the eve agent. Telegram channel, tools on top of core, instructions, and an hourly schedule for the daily summary.
+- `apps/agent`: the eve agent. Telegram channel, tools on top of core, the chat widgets, instructions, and hourly schedules for the morning briefing and the daily summary.
 - `apps/dashboard`: Next.js dashboard. Live updates come from Postgres `LISTEN/NOTIFY` over server-sent events.
 
 The agent never writes code. When you ask for a new category, field, unit or payment method, it adds it as data through a tool, and asks you to confirm first. Tools for each module only show up once that module is turned on.
@@ -54,7 +65,7 @@ SIM_DATABASE_URL=postgres://eveproy:eveproy@localhost:5433/eveproy_demo pnpm --f
 
 ## Deploying
 
-`docker-compose.yml` runs Postgres, the agent and the dashboard. I deploy it on Coolify as a Docker Compose resource: give the agent and the dashboard one domain each and fill in the variables from `.env.example`. On startup the agent runs the migrations and registers its Telegram webhook.
+`docker-compose.yml` runs Postgres, the agent and the dashboard. I deploy it on Coolify as a Docker Compose resource: give the agent and the dashboard one domain each and fill in the variables from `.env.example`. On startup the agent runs the migrations, registers its Telegram webhook, sets the bot commands and points the Panel button at the dashboard.
 
 Only `/eve/` on the agent needs to be public. Telegram calls are checked against the webhook secret, and people who are not in `ALLOWED_TELEGRAM_IDS` get a short notice and never reach the model.
 
