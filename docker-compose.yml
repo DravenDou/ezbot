@@ -42,6 +42,8 @@ services:
       - TELEGRAM_WEBHOOK_SECRET_TOKEN=${TELEGRAM_WEBHOOK_SECRET_TOKEN:?}
       - TELEGRAM_BOT_USERNAME=${TELEGRAM_BOT_USERNAME:-}
       - ALLOWED_TELEGRAM_IDS=${ALLOWED_TELEGRAM_IDS:?}
+      # El botón "Panel" del bot abre el dashboard como Mini App de Telegram.
+      - DASHBOARD_URL=${SERVICE_URL_DASHBOARD_3001}
       # Modelo: meta (Muse), anthropic o gateway. Se usa el primero que tenga key.
       - LLM_PROVIDER=${LLM_PROVIDER:-meta}
       - LLM_MODEL=${LLM_MODEL:-}
@@ -68,6 +70,9 @@ services:
       - DATABASE_URL=postgres://eveproy:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/eveproy
       - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD:?}
       - DASHBOARD_SESSION_SECRET=${SERVICE_PASSWORD_64_DASHBOARD:-}
+      # Mini App: entrar desde Telegram sin contraseña (se valida la firma del bot y la lista de IDs).
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:?}
+      - ALLOWED_TELEGRAM_IDS=${ALLOWED_TELEGRAM_IDS:?}
 
 volumes:
   pgdata:

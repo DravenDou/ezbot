@@ -130,7 +130,7 @@ function ChartTable({ summary, head, rows }: { summary: string; head: string[]; 
   if (rows.length === 0) return null;
   return (
     <details className="mt-2 text-xs">
-      <summary className="cursor-pointer text-ink-2 hover:text-ink">{summary}</summary>
+      <summary className="cursor-pointer py-3 text-ink-2 hover:text-ink">{summary}</summary>
       <table className="tabular mt-2 w-full text-left">
         <thead className="text-ink-2">
           <tr>

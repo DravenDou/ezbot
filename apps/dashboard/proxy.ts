@@ -11,5 +11,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!login|_next/static|_next/image|favicon.ico|icon.svg).*)"],
+  // /tg y /api/tg-auth son la entrada de la Mini App de Telegram (login por initData).
+  matcher: ["/((?!login|tg|api/tg-auth|_next/static|_next/image|favicon.ico|icon.svg).*)"],
 };

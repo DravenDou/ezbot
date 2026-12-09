@@ -1,17 +1,17 @@
+import { formatMoney, moneyFormat } from "@eveproy/core/money";
+
+/** Mismo formato que el chat y los widgets: la moneda decide separadores y símbolo (BOB → "Bs 1.234,50"). */
 export function money(value: number, currency: string, locale: string): string {
-  try {
-    return new Intl.NumberFormat(locale === "es" ? "es-419" : "en-US", { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
-  } catch {
-    return `${currency} ${value.toFixed(2)}`;
-  }
+  return formatMoney({ currency, locale }, value);
+}
+
+/** Símbolo corto de la moneda ("Bs", "$", "€"); si el navegador no lo conoce, el código. */
+export function currencySymbol(currency: string, locale: string): string {
+  return moneyFormat({ currency, locale }).c;
 }
 
 export function compactMoney(value: number, currency: string, locale: string): string {
-  try {
-    return new Intl.NumberFormat(locale === "es" ? "es-419" : "en-US", { style: "currency", currency, notation: "compact", maximumFractionDigits: 1 }).format(value);
-  } catch {
-    return `${currency} ${value.toFixed(0)}`;
-  }
+  return formatMoney({ currency, locale }, value, { notation: "compact", maximumFractionDigits: 1 });
 }
 
 export function compactNumber(value: number, locale: string): string {

@@ -4,7 +4,7 @@ import { ActivityFeed } from "@/components/activity-feed.tsx";
 import { FinanceChart, SalesChart } from "@/components/charts.tsx";
 import { Card, StatTile } from "@/components/ui.tsx";
 import { loadOverview } from "@/lib/data.ts";
-import { money, quantity } from "@/lib/format.ts";
+import { currencySymbol, money, quantity } from "@/lib/format.ts";
 import { t } from "@/lib/i18n.ts";
 
 export default async function OverviewPage() {
@@ -73,7 +73,7 @@ export default async function OverviewPage() {
         </div>
 
         {salesByDay ? (
-          <Card title={`${d.sales14} (${cur})`}>
+          <Card title={`${d.sales14} (${currencySymbol(cur, L)})`}>
             {salesByDay.some((p) => p.count > 0) ? (
               <SalesChart data={salesByDay} currency={cur} locale={L} labels={{ total: d.total, count: d.count, day: d.day, showTable: d.showTable }} />
             ) : (
@@ -83,7 +83,7 @@ export default async function OverviewPage() {
         ) : null}
 
         {financeByDay && finance ? (
-          <Card title={`${d.incomeVsExpense} (${cur})`}>
+          <Card title={`${d.incomeVsExpense} (${currencySymbol(cur, L)})`}>
             {finance.income > 0 || finance.expense > 0 ? (
               <FinanceChart
                 data={financeByDay}

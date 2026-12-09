@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import type { ReactNode } from "react";
 import { LiveBadge, LiveProvider } from "@/components/live.tsx";
 import { NavLinks } from "@/components/nav-links.tsx";
+import { TelegramShell } from "@/components/telegram-shell.tsx";
 import { core } from "@/lib/core.ts";
 import { t } from "@/lib/i18n.ts";
 import { logout } from "../login/actions.ts";
@@ -16,6 +17,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
   return (
     <LiveProvider>
+      <TelegramShell />
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
           <Link href="/" className="flex items-baseline gap-2">

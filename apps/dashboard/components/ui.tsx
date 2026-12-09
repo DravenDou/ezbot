@@ -14,7 +14,7 @@ export function StatTile({ label, value, hint, tone }: { label: string; value: s
   return (
     <div className="rounded-xl border border-line bg-surface p-4">
       <p className="text-xs text-ink-2">{label}</p>
-      <p className={`mt-1 text-2xl font-semibold tracking-tight ${tone === "critical" ? "text-critical" : tone === "good" ? "text-good-text" : ""}`}>{value}</p>
+      <p className={`mt-1 text-xl font-semibold tracking-tight tabular-nums sm:text-2xl ${tone === "critical" ? "text-critical" : tone === "good" ? "text-good-text" : ""}`}>{value}</p>
       {hint ? <div className="mt-1 text-xs text-ink-2">{hint}</div> : null}
     </div>
   );
