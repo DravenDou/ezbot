@@ -1,13 +1,19 @@
 /**
  * Diagnóstico: prueba qué acepta Telegram al enviar widgets a tu chat privado con el bot.
  *   node scripts/widget-probe.ts [chat_id]
- * Usa TELEGRAM_BOT_TOKEN y, si no le pasas el chat, el primer id de ALLOWED_TELEGRAM_IDS.
+ * Usa TELEGRAM_BOT_TOKEN y, si no le pasas el chat, el primer id de ALLOWED_TELEGRAM_IDS que no sea el del bot.
  * Los mensajes de prueba que sí lleguen se borran al final.
  */
 import { WIDGET_HTML } from "../agent/lib/widgets/html.ts";
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
-const chatId = process.argv[2] ?? process.env.ALLOWED_TELEGRAM_IDS?.split(",")[0]?.trim();
+// El id del propio bot (antes de ":" en el token) no sirve: un bot no puede escribirse a sí mismo.
+const botId = token?.split(":")[0];
+const chatId =
+  process.argv[2] ??
+  process.env.ALLOWED_TELEGRAM_IDS?.split(",")
+    .map((id) => id.trim())
+    .find((id) => id && id !== botId);
 if (!token || !chatId) {
   console.error("Needs TELEGRAM_BOT_TOKEN and a chat id (argument or ALLOWED_TELEGRAM_IDS).");
   process.exit(1);
