@@ -19,7 +19,11 @@ if (!token || !secret || !base) {
   process.exit(0);
 }
 
-const url = `${base.split(",")[0]!.trim().replace(/\/+$/, "")}/eve/v1/telegram`;
+// Coolify puede incluir el puerto interno del contenedor (":3000") en el dominio; el proxy publica en 443
+// y Telegram solo acepta webhooks en 443, 80, 88 u 8443.
+const publicUrl = new URL(base.split(",")[0]!.trim());
+if (publicUrl.port && !["80", "88", "443", "8443"].includes(publicUrl.port)) publicUrl.port = "";
+const url = `${publicUrl.origin}${publicUrl.pathname.replace(/\/+$/, "")}/eve/v1/telegram`;
 const api = (method: string, body?: object) =>
   fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
