@@ -1,5 +1,6 @@
 import { formatMoney, localDateParts } from "@eveproy/core";
 import { defineDynamic, defineInstructions } from "eve/instructions";
+import { syncCommandMenu } from "../lib/commands.ts";
 import { core } from "../lib/core.ts";
 import { refreshLocale } from "../lib/locale.ts";
 
@@ -16,6 +17,8 @@ export default defineDynamic(async () => {
     });
   }
   const { business, categories, fields } = snapshot;
+  // El menú "/" de Telegram sigue el idioma del negocio.
+  syncCommandMenu(business.locale);
   const now = localDateParts(new Date(), business.timezone);
   const byModule = (m: string) => categories.filter((c) => c.module === m);
 

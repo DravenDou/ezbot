@@ -184,10 +184,7 @@ export async function quickSaleMarkdown(state: PosState): Promise<string> {
   const { fmt } = await money();
   const first = state.p[0]?.[0] ?? t("martillos", "hammers");
   const lines = [
-    t(
-      "🧾 La caja rápida usa los widgets de Telegram, que todavía no se pueden enviar a este chat. Mientras tanto, escríbeme la venta o mándame un audio:",
-      "🧾 The quick-sale register uses Telegram widgets, which can't be sent to this chat yet. Meanwhile, type the sale or send me a voice note:",
-    ),
+    `🧾 **${t("Caja", "Register")}** · ${t("escríbeme la venta o mándame un audio:", "type the sale or send me a voice note:")}`,
     `_${t(`«vendí 2 ${first} en efectivo»`, `"sold 2 ${first}, cash"`)}_`,
     "",
     `**${t("Más vendidos", "Best sellers")}**`,

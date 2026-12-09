@@ -3,11 +3,14 @@
  *   TELEGRAM_WEBHOOK_BASE_URL=https://agente.midominio.com node scripts/register-webhook.ts
  *
  * - Webhook hacia /eve/v1/tg/updates (mensajes, botones y pedidos de los widgets).
- * - Comandos del menú (/panel, /caja, /graficos, /pedido) en español e inglés.
+ * - Comandos del menú (/panel, /caja, /graficos, /pedido) en español e inglés; con el negocio configurado,
+ *   el agente los deja en el idioma del negocio (lib/commands.ts).
  * - Botón "Panel" junto al campo de texto que abre el dashboard como Mini App (si hay DASHBOARD_URL).
  *
  * La URL base sale de TELEGRAM_WEBHOOK_BASE_URL o, en Coolify, del dominio asignado al servicio.
  */
+import { COMMAND_MENU } from "../agent/lib/command-menu.ts";
+
 const token = process.env.TELEGRAM_BOT_TOKEN;
 const secret = process.env.TELEGRAM_WEBHOOK_SECRET_TOKEN;
 const apiBase = (process.env.TELEGRAM_API_BASE_URL ?? "https://api.telegram.org").replace(/\/$/, "");
@@ -56,24 +59,10 @@ try {
   console.error(`[webhook] could not register ${url}: ${error instanceof Error ? error.message : error}`);
 }
 
-const commands = {
-  es: [
-    { command: "panel", description: "📌 Fijar el panel de hoy" },
-    { command: "caja", description: "🧾 Caja rápida para vender con toques" },
-    { command: "graficos", description: "📈 Gráficos de ventas" },
-    { command: "pedido", description: "📦 Qué reponer y cuánto pedir" },
-  ],
-  en: [
-    { command: "panel", description: "📌 Pin today's panel" },
-    { command: "caja", description: "🧾 Quick sale register" },
-    { command: "graficos", description: "📈 Sales charts" },
-    { command: "pedido", description: "📦 What to restock and how much" },
-  ],
-};
-
 try {
-  await api("setMyCommands", { commands: commands.en });
-  await api("setMyCommands", { commands: commands.es, language_code: "es" });
+  // Hasta que el negocio tenga idioma, cada uno ve el menú en el de su app (el agente lo ajusta después).
+  await api("setMyCommands", { commands: COMMAND_MENU.en });
+  await api("setMyCommands", { commands: COMMAND_MENU.es, language_code: "es" });
 } catch (error) {
   console.error(`[webhook] could not set commands: ${error instanceof Error ? error.message : error}`);
 }

@@ -258,6 +258,10 @@ try {
     const { prompt, result } = await sayAndApprove('mock: add_custom_field {"entity":"product","label":"Proveedor","type":"text"}');
     check("add_custom_field asks approval", /Proveedor/.test(prompt), prompt);
     check("add_custom_field adds the field", /"ok":true/.test(result) && /"key":"proveedor"/.test(result), result);
+    // Se ajusta en la primera llamada al modelo con el negocio ya configurado (la de apply_business_template).
+    const menu = await waitFor((c) => c.method === "setMyCommands" && c.body.language_code === undefined, 0, 5000);
+    const cleared = calls.some((c) => c.method === "deleteMyCommands" && c.body.language_code === "es");
+    check("the / menu follows the business language", /Fijar el panel/.test(JSON.stringify(menu?.body ?? {})) && cleared, JSON.stringify(menu?.body ?? "no setMyCommands"));
   }
 
   // Inventario → venta → finanzas
