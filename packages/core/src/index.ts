@@ -2,6 +2,7 @@ import { createDatabase, type Database } from "./shared/db.ts";
 import { EventBus } from "./shared/events.ts";
 import { createActivityModule } from "./modules/activity/index.ts";
 import { createFinanceModule } from "./modules/finance/index.ts";
+import { createInsightsModule } from "./modules/insights/index.ts";
 import { createInventoryModule } from "./modules/inventory/index.ts";
 import { createSalesModule } from "./modules/sales/index.ts";
 import { createSetupModule } from "./modules/setup/index.ts";
@@ -20,12 +21,22 @@ export function createCore(options: { databaseUrl: string; poolSize?: number }) 
   const sales = createSalesModule({ db, bus, setup, inventory });
   const finance = createFinanceModule({ db, bus, setup });
   const activity = createActivityModule({ db, bus });
+  const insights = createInsightsModule({ db, setup });
 
   finance.registerEventHandlers();
   // Actividad al final: registra el evento después de que los demás reaccionaron.
   activity.registerEventHandlers();
 
-  return { setup, inventory, sales, finance, activity, db, pool: database.pool, close: database.close };
+  // onChange: avisa de cada evento del negocio (corre dentro de la transacción: el listener no debe fallar ni esperar).
+  const onChange = (listener: (name: string) => void) =>
+    bus.onAny(async (_tx, event) => {
+      try {
+        listener(event.name);
+      } catch {
+        // Un listener nunca debe deshacer la operación.
+      }
+    });
+  return { setup, inventory, sales, finance, activity, insights, onChange, db, pool: database.pool, close: database.close };
 }
 
 export type Core = ReturnType<typeof createCore>;
@@ -38,3 +49,5 @@ export * from "./modules/inventory/index.ts";
 export * from "./modules/sales/index.ts";
 export * from "./modules/finance/index.ts";
 export * from "./modules/activity/index.ts";
+export * from "./modules/insights/index.ts";
+export * from "./money.ts";

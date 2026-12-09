@@ -1,10 +1,10 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { inTx, type Db, type DbOrTx, type Tx } from "../../shared/db.ts";
 import { DomainError, isUniqueViolation } from "../../shared/errors.ts";
 import type { EventBus } from "../../shared/events.ts";
 import { nonNegativeQty, toNullableNumber } from "../../shared/numbers.ts";
 import { isValidTimezone, normalize, sameText, slugify } from "../../shared/text.ts";
-import { business, categories, fieldDefinitions } from "./schema.ts";
+import { business, categories, fieldDefinitions, widgets } from "./schema.ts";
 import {
   FINANCE_TEMPLATES,
   getTemplate,
@@ -32,7 +32,19 @@ export type BusinessConfig = {
   dailySummaryHour: number;
   ownerChatId: string | null;
   lastSummaryOn: string | null;
+  briefingHour: number;
+  lastBriefingOn: string | null;
   configuredAt: Date;
+};
+
+/** Un widget enviado al chat y lo que necesita el bot para atender sus pedidos. */
+export type WidgetRecord = {
+  messageId: string;
+  chatId: string;
+  kind: string;
+  data: Record<string, unknown>;
+  createdAt: Date;
+  updatedAt: Date;
 };
 
 export type Category = {
@@ -93,6 +105,8 @@ export function createSetupModule({ db, bus }: Deps) {
       dailySummaryHour: row.dailySummaryHour,
       ownerChatId: row.ownerChatId,
       lastSummaryOn: row.lastSummaryOn,
+      briefingHour: row.briefingHour,
+      lastBriefingOn: row.lastBriefingOn,
       configuredAt: row.configuredAt,
     };
   }
@@ -207,7 +221,12 @@ export function createSetupModule({ db, bus }: Deps) {
   }
 
   async function updateSettings(
-    changes: Partial<Pick<BusinessConfig, "name" | "currency" | "timezone" | "dailySummaryHour" | "ownerChatId" | "locale" | "lastSummaryOn">>,
+    changes: Partial<
+      Pick<
+        BusinessConfig,
+        "name" | "currency" | "timezone" | "dailySummaryHour" | "briefingHour" | "ownerChatId" | "locale" | "lastSummaryOn" | "lastBriefingOn"
+      >
+    >,
     outerTx?: Tx,
   ): Promise<BusinessConfig> {
     if (changes.currency !== undefined) {
@@ -220,11 +239,14 @@ export function createSetupModule({ db, bus }: Deps) {
     if (changes.dailySummaryHour !== undefined && (changes.dailySummaryHour < 0 || changes.dailySummaryHour > 23)) {
       throw new DomainError("VALIDATION", "dailySummaryHour must be between 0 and 23.");
     }
+    if (changes.briefingHour !== undefined && (changes.briefingHour < 0 || changes.briefingHour > 23)) {
+      throw new DomainError("VALIDATION", "briefingHour must be between 0 and 23.");
+    }
     return inTx(db, outerTx, async (tx) => {
       await requireBusiness(tx);
       await tx.update(business).set({ ...changes, updatedAt: new Date() }).where(eq(business.id, 1));
-      // ownerChatId y lastSummaryOn son internos: no se anuncian en el feed.
-      const { ownerChatId: _o, lastSummaryOn: _l, ...visible } = changes;
+      // ownerChatId, lastSummaryOn y lastBriefingOn son internos: no se anuncian en el feed.
+      const { ownerChatId: _o, lastSummaryOn: _l, lastBriefingOn: _b, ...visible } = changes;
       if (Object.keys(visible).length > 0) await bus.publish(tx, "business.settings_updated", { changes: visible });
       return requireBusiness(tx);
     });
@@ -577,9 +599,55 @@ export function createSetupModule({ db, bus }: Deps) {
     }
   }
 
+  /** Guarda (o reemplaza) lo que muestra un widget del chat. */
+  async function saveWidget(input: { messageId: string; chatId: string; kind: string; data?: Record<string, unknown> }, tx: DbOrTx = db) {
+    const now = new Date();
+    await tx
+      .insert(widgets)
+      .values({ messageId: input.messageId, chatId: input.chatId, kind: input.kind, data: input.data ?? {}, updatedAt: now })
+      .onConflictDoUpdate({ target: [widgets.chatId, widgets.messageId], set: { kind: input.kind, data: input.data ?? {}, createdAt: now, updatedAt: now } });
+  }
+
+  async function getWidget(chatId: string, messageId: string, tx: DbOrTx = db): Promise<WidgetRecord | null> {
+    const [row] = await tx
+      .select()
+      .from(widgets)
+      .where(and(eq(widgets.chatId, chatId), eq(widgets.messageId, messageId)));
+    return row ?? null;
+  }
+
+  /** El widget más reciente de un tipo en un chat (por ejemplo el panel fijado). */
+  async function latestWidget(chatId: string, kind: string, tx: DbOrTx = db): Promise<WidgetRecord | null> {
+    const [row] = await tx
+      .select()
+      .from(widgets)
+      .where(and(eq(widgets.chatId, chatId), eq(widgets.kind, kind)))
+      .orderBy(desc(widgets.createdAt))
+      .limit(1);
+    return row ?? null;
+  }
+
+  /** El widget más reciente de un tipo en cada chat (el panel de cada usuario permitido). */
+  async function latestWidgets(kind: string, tx: DbOrTx = db): Promise<WidgetRecord[]> {
+    return tx
+      .selectDistinctOn([widgets.chatId])
+      .from(widgets)
+      .where(eq(widgets.kind, kind))
+      .orderBy(widgets.chatId, desc(widgets.createdAt));
+  }
+
+  async function deleteWidget(chatId: string, messageId: string, tx: DbOrTx = db) {
+    await tx.delete(widgets).where(and(eq(widgets.chatId, chatId), eq(widgets.messageId, messageId)));
+  }
+
   return {
     getBusiness,
     requireBusiness,
+    saveWidget,
+    getWidget,
+    latestWidget,
+    latestWidgets,
+    deleteWidget,
     requireModule,
     previewTemplate,
     applyTemplate,

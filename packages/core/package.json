@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./templates": "./src/modules/setup/templates/index.ts",
-    "./migrate": "./src/migrate.ts"
+    "./migrate": "./src/migrate.ts",
+    "./money": "./src/money.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

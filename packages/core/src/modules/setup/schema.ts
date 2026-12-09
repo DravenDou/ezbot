@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, date, integer, jsonb, numeric, pgSchema, serial, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, date, integer, jsonb, numeric, pgSchema, primaryKey, serial, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 /** El módulo setup es dueño del schema `setup`: configuración del negocio y su esquema dinámico. */
 export const setupSchema = pgSchema("setup");
@@ -20,13 +20,34 @@ export const business = setupSchema.table(
     dailySummaryHour: integer("daily_summary_hour").notNull().default(21),
     ownerChatId: text("owner_chat_id"),
     lastSummaryOn: date("last_summary_on"),
+    briefingHour: integer("briefing_hour").notNull().default(8),
+    lastBriefingOn: date("last_briefing_on"),
     configuredAt: timestamp("configured_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     check("business_singleton", sql`${t.id} = 1`),
     check("business_summary_hour", sql`${t.dailySummaryHour} between 0 and 23`),
+    check("business_briefing_hour", sql`${t.briefingHour} between 0 and 23`),
   ],
+);
+
+/**
+ * Widgets enviados al chat (panel fijado, caja rápida…): qué muestra cada mensaje, para responder
+ * sus pedidos (un toque en la caja llega como índices, no como ids) y actualizarlos después.
+ */
+// Los ids de mensaje de Telegram son únicos dentro de un chat, no entre chats: la clave es (chat, mensaje).
+export const widgets = setupSchema.table(
+  "widgets",
+  {
+    chatId: text("chat_id").notNull(),
+    messageId: text("message_id").notNull(),
+    kind: text("kind").notNull(),
+    data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.chatId, t.messageId] })],
 );
 
 export const categories = setupSchema.table(
