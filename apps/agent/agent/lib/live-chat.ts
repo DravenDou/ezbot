@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import type { TelegramChannelEvents, TelegramFetch, TelegramHandle } from "eve/channels/telegram";
 import { t } from "./locale.ts";
+import { plainText, richMarkdown } from "./markdown.ts";
 
 /**
  * Chat "vivo" sobre los eventos del canal de eve:
@@ -83,38 +84,6 @@ function toolStatus(name: string): string {
   };
   const pair = labels[name];
   return pair ? t(pair[0], pair[1]) : t("⚙️ Trabajando…", "⚙️ Working…");
-}
-
-/** Markdown del modelo listo para un mensaje enriquecido: `$` es fórmula en Telegram, así que se escapa. */
-export function richMarkdown(text: string): string {
-  // En Markdown un salto simple une las líneas en un solo párrafo. El modelo escribe pensando en el chat:
-  // cada línea suya debe verse en su propia línea, y "•" debe ser una lista de verdad.
-  const lines = text.replace(/\r/g, "").trim().split("\n");
-  const block = /^\s*([-*+]\s|\d+[.)]\s|#{1,6}\s|>|\||```)/;
-  const out: string[] = [];
-  let fence = false;
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i]!;
-    if (/^\s*```/.test(line)) fence = !fence;
-    else if (!fence) line = line.replace(/^(\s*)[•·▪●◦]\s*/, "$1- ").replace(/(?<!\\)\$/g, "\\$");
-    out.push(line);
-    const next = lines[i + 1];
-    if (!fence && next !== undefined && line.trim() && next.trim() && !block.test(next.replace(/^(\s*)[•·▪●◦]\s*/, "$1- "))) out.push("");
-  }
-  return out.join("\n");
-}
-
-/** Versión en texto plano para el respaldo (sin asteriscos ni almohadillas). */
-export function plainText(text: string): string {
-  return text
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/\*\*(.+?)\*\*/g, "$1")
-    .replace(/__(.+?)__/g, "$1")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/^\|?\s*:?-{3,}.*$/gm, "")
-    .replace(/^\|(.+)\|\s*$/gm, (_, row: string) => row.split("|").map((c) => c.trim()).join(" · "))
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }
 
 function threadOf(tg: TelegramHandle): { message_thread_id: number } | Record<string, never> {
@@ -315,6 +284,8 @@ export const liveChatFetch: TelegramFetch = async (input, init) => {
       restyleKeyboard(body.reply_markup);
       if (method === "editMessageText" && typeof body.text === "string") body.text = translateResolved(body.text);
       if (method === "sendMessage" && body.chat_id !== undefined) closeChatDrafts(String(body.chat_id));
+      // Preguntas y aprobaciones salen en texto plano: sin asteriscos ni almohadillas sueltas.
+      if (method === "sendMessage" && body.reply_markup?.inline_keyboard && typeof body.text === "string") body.text = plainText(body.text);
       init = { ...init, body: JSON.stringify(body) };
     } catch {
       // Cuerpo no JSON: se envía tal cual.

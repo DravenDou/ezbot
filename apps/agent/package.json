@@ -11,6 +11,7 @@
     "build": "eve build",
     "start": "eve start --host 0.0.0.0",
     "typecheck": "tsc",
+    "test": "node --test test/*.test.ts",
     "test:e2e": "eve build && node test/e2e.ts",
     "webhook:set": "node scripts/register-webhook.ts",
     "test:live": "eve build && node --env-file-if-exists=.env test/live.ts",

@@ -15,9 +15,13 @@ async function chatOf(ctx: { channel?: { metadata?: Record<string, unknown> } })
 const CHART_KINDS = { sales_by_day: "d", top_products: "p", payment_methods: "m", busy_hours: "h" } as const;
 
 /** Si Telegram no aceptó el widget, ya se mandó un mensaje de texto en su lugar: el modelo no debe hablar de tocar botones. */
-function shownAs(sent: Sent | null) {
+const TEXT_NOTE = "Telegram did not accept widgets in this chat, so a text version was sent instead. Do not mention tapping it.";
+const TEXT_CHART_NOTE =
+  "Telegram did not accept widgets in this chat, so a text chart was already sent with the figures, the total and the change vs the previous period. Do not repeat them and do not mention tapping it: reply only with what the chart does not show, as one or two \"> 💡\" lines.";
+
+function shownAs(sent: Sent | null, note = TEXT_NOTE) {
   if (!sent || sent.widget) return {};
-  return { asText: true, note: "Telegram did not accept widgets in this chat, so a text version was sent instead. Do not mention tapping it." };
+  return { asText: true, note };
 }
 
 /** Si Telegram rechaza el widget, el modelo recibe el motivo (y puede contarlo) en vez de un fallo mudo. */
@@ -45,7 +49,7 @@ const show_chart = defineTool({
       const sent = await widgetCall(() => (chatId ? sendChart(chatId, k, days) : Promise.resolve(null)));
       if ("error" in sent) return { shown: false, error: sent.error, chart: plain(state) };
       // El modelo recibe los mismos números que ve el usuario para comentar el dato clave.
-      return { shown: sent.value !== null, ...shownAs(sent.value), chart: plain(state) };
+      return { shown: sent.value !== null, ...shownAs(sent.value, TEXT_CHART_NOTE), chart: plain(state) };
     });
   },
 });

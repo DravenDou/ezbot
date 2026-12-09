@@ -5,7 +5,7 @@
 import { addDays, formatMoney, numberLocale } from "@eveproy/core";
 import { callBot } from "../bot.ts";
 import { core } from "../core.ts";
-import { richMarkdown } from "../live-chat.ts";
+import { plainText, richMarkdown } from "../markdown.ts";
 import { t } from "../locale.ts";
 import type { briefingState, chartState, panelState, posState } from "./data.ts";
 
@@ -22,7 +22,7 @@ const BAR_WIDTH = 8;
 export async function sendRich(chatId: string, markdown: string): Promise<number | null> {
   const sent = await callBot<{ message_id: number }>("sendRichMessage", { chat_id: chatId, rich_message: { markdown: richMarkdown(markdown) } });
   if (sent.ok) return sent.result.message_id;
-  const plain = await callBot<{ message_id: number }>("sendMessage", { chat_id: chatId, text: markdown.replace(/[*_`#|]/g, "") });
+  const plain = await callBot<{ message_id: number }>("sendMessage", { chat_id: chatId, text: plainText(markdown) });
   return plain.ok ? plain.result.message_id : null;
 }
 
@@ -61,10 +61,11 @@ function shortDate(date: string, locale: string, withWeekday = false): string {
   return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es", options).format(new Date(`${date}T12:00:00Z`)).replace(".", "");
 }
 
-function change(now: number, before: number | undefined): string {
+/** "📈 +12% frente al periodo anterior" en su propia línea, o nada si no hay con qué comparar. */
+function change(now: number, before: number | undefined, against = t("frente al periodo anterior", "vs the previous period")): string {
   if (!before || before <= 0) return "";
   const pct = Math.round(((now - before) / before) * 100);
-  return ` (${pct >= 0 ? "+" : ""}${pct}% ${t("frente al periodo anterior", "vs the previous period")})`;
+  return `\n${pct >= 0 ? "📈" : "📉"} ${pct >= 0 ? "+" : ""}${pct}% ${against}`;
 }
 
 // ---------- Panel "Hoy" como mensaje fijado ----------
@@ -96,13 +97,13 @@ export async function chartMarkdown(state: ChartState): Promise<string> {
   if (state.k === "h") {
     const grid = "g" in state ? state.g : [];
     const start = "o" in state ? state.o : 8;
-    if (!grid.some((row) => /[1-9]/.test(row))) return `### ${t("Horas con más ventas", "Busiest hours")} · ${t("últimas 4 semanas", "last 4 weeks")}\n\n${empty}`;
+    if (!grid.some((row) => /[1-9]/.test(row))) return `### 📊 ${t("Horas con más ventas", "Busiest hours")} · ${t("últimas 4 semanas", "last 4 weeks")}\n\n${empty}`;
     const days = lang === "en" ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
     const width = grid[0]?.length ?? 0;
     const rows = grid.map((row, i) => `${days[i]} ${[...row].map((d) => (d === "0" ? "·" : BLOCKS[Math.round(((Number(d) - 1) / 8) * 7)])).join("")}`);
-    const best = "b" in state && state.b ? `\n\n${t("Mejor momento", "Best time")}: **${state.b}**` : "";
+    const best = "b" in state && state.b ? `\n\n🗓 ${t("Mejor momento", "Best time")}: **${state.b}**` : "";
     return [
-      `### ${t("Horas con más ventas", "Busiest hours")} · ${t("últimas 4 semanas", "last 4 weeks")}`,
+      `### 📊 ${t("Horas con más ventas", "Busiest hours")} · ${t("últimas 4 semanas", "last 4 weeks")}`,
       "",
       "```",
       `    ${String(start).padEnd(width - 2)}${start + width - 1}h`,
@@ -116,7 +117,7 @@ export async function chartMarkdown(state: ChartState): Promise<string> {
   const total = state.t;
   if (values.every((v) => v <= 0)) {
     const title = { d: t("Ventas", "Sales"), p: t("Productos más vendidos", "Best sellers"), m: t("Medios de pago", "Payment methods") }[state.k];
-    return `### ${title} · ${range}\n\n${empty}`;
+    return `### 📊 ${title} · ${range}\n\n${empty}`;
   }
 
   if (state.k === "d") {
@@ -129,8 +130,8 @@ export async function chartMarkdown(state: ChartState): Promise<string> {
       const weekly = "w" in state && state.w ? values : chunk(values, 7).map((week) => week.reduce((a, b) => a + b, 0));
       rows = weekly.map((v, i) => ({ label: shortDate(addDays(start, i * 7), lang), value: v, text: fmt(v) }));
     }
-    const note = state.r === 7 ? "" : `\n${t("Cada fila es una semana, desde el día indicado.", "Each row is one week, starting on that day.")}`;
-    return `### ${t("Ventas", "Sales")} · ${range}\n\n${bars(rows)}\n\n${t("Total", "Total")}: **${fmt(total)}**${change(total, previous)}${note}`;
+    const note = state.r === 7 ? "" : `\n\n_${t("Cada fila es una semana, desde el día indicado.", "Each row is one week, starting on that day.")}_`;
+    return `### 📊 ${t("Ventas", "Sales")} · ${range}\n\n${bars(rows)}\n\n💰 ${t("Total", "Total")}: **${fmt(total)}**${change(total, previous)}${note}`;
   }
 
   const labels = "x" in state ? state.x : [];
@@ -138,7 +139,7 @@ export async function chartMarkdown(state: ChartState): Promise<string> {
   const pct = (v: number) => (sum > 0 ? ` · ${Math.round((v / sum) * 100)}%` : "");
   const rows = values.map((v, i) => ({ label: cut(labels[i] ?? "", 16), value: v, text: `${fmt(v)}${state.k === "m" ? pct(v) : ""}` }));
   const title = state.k === "p" ? t("Productos más vendidos", "Best sellers") : t("Medios de pago", "Payment methods");
-  return `### ${title} · ${range}\n\n${bars(rows)}\n\n${t("Ventas del periodo", "Sales in the period")}: **${fmt(total)}**${change(total, previous)}`;
+  return `### 📊 ${title} · ${range}\n\n${bars(rows)}\n\n💰 ${t("Ventas del periodo", "Sales in the period")}: **${fmt(total)}**${change(total, previous)}`;
 }
 
 function chunk<T>(list: T[], size: number): T[][] {
@@ -152,13 +153,13 @@ function chunk<T>(list: T[], size: number): T[][] {
 export async function briefingMarkdown(state: BriefingState): Promise<string> {
   const { config, fmt } = await money();
   const lines = [`### ☀️ ${t("Resumen de ayer", "Yesterday's summary")} · ${shortDate(state.d, config.locale, true)}`, ""];
-  lines.push(`- ${t("Ventas", "Sales")}: **${fmt(state.s)}**${state.a > 0 ? ` (${t("lo normal ese día", "usual for that day")}: ${fmt(state.a)})` : ""}`);
-  if (state.g !== null) lines.push(`- ${t("Ganancia estimada", "Estimated profit")}: **${fmt(state.g)}**`);
-  lines.push(`- ${t("Últimos 7 días", "Last 7 days")}: \`${spark(state.w)}\``);
+  lines.push(`💰 ${t("Ventas", "Sales")}: **${fmt(state.s)}**${change(state.s, state.a, t("frente a un día normal", "vs a usual day"))}`);
+  if (state.g !== null) lines.push(`💵 ${t("Ganancia estimada", "Estimated profit")}: **${fmt(state.g)}**`);
+  lines.push(`🗓 ${t("Últimos 7 días", "Last 7 days")}: \`${spark(state.w)}\``);
   const [month, prevMonth] = state.m;
-  lines.push(`- ${t("Mes hasta ayer", "Month to date")}: **${fmt(month ?? 0)}**${prevMonth ? ` (${t("mismo periodo del mes pasado", "same period last month")}: ${fmt(prevMonth)})` : ""}`);
+  lines.push(`🗓 ${t("Mes hasta ayer", "Month to date")}: **${fmt(month ?? 0)}**${change(month ?? 0, prevMonth, t("frente al mismo periodo del mes pasado", "vs the same period last month"))}`);
   if (state.r.length > 0) {
-    lines.push("", `**${t("Se acaba pronto", "Running out")}**`);
+    lines.push("", `**⚠️ ${t("Se acaba pronto", "Running out")}**`);
     for (const row of state.r) {
       const [name, rawDays, stock] = row as [string, number, number];
       const days = Math.max(1, Math.round(rawDays));
@@ -166,14 +167,14 @@ export async function briefingMarkdown(state: BriefingState): Promise<string> {
     }
   }
   if (state.x.length > 0) {
-    lines.push("", `**${t("Cambió el costo", "Cost changed")}**`);
+    lines.push("", `**💸 ${t("Cambió el costo", "Cost changed")}**`);
     for (const row of state.x) {
       const [name, pct, suggested] = row as [string, number | null, number | null];
       if (pct === null) continue;
       lines.push(`- ${name}: ${pct >= 0 ? "+" : ""}${pct}%${suggested ? ` → ${t("precio sugerido", "suggested price")} ${fmt(suggested)}` : ""}`);
     }
   }
-  if (state.z > 0) lines.push("", t(`${state.z} productos sin ventas en 30 días.`, `${state.z} products with no sales in 30 days.`));
+  if (state.z > 0) lines.push("", `📦 ${state.z === 1 ? t("1 producto sin ventas en 30 días.", "1 product with no sales in 30 days.") : t(`${state.z} productos sin ventas en 30 días.`, `${state.z} products with no sales in 30 days.`)}`);
   return lines.join("\n");
 }
 
@@ -190,7 +191,10 @@ export async function quickSaleMarkdown(state: PosState): Promise<string> {
     `_${t(`«vendí 2 ${first} en efectivo»`, `"sold 2 ${first}, cash"`)}_`,
     "",
     `**${t("Más vendidos", "Best sellers")}**`,
-    ...state.p.slice(0, 8).map(([name, price, stock]) => `- ${name} · ${fmt(Number(price))} (${t("stock", "stock")} ${stock})`),
+    "",
+    `| ${t("Producto", "Product")} | ${t("Precio", "Price")} | ${t("Stock", "Stock")} |`,
+    "|:--|--:|--:|",
+    ...state.p.slice(0, 8).map(([name, price, stock]) => `| ${String(name).replace(/\|/g, "/")} | ${fmt(Number(price))} | ${stock} |`),
   ];
   return lines.join("\n");
 }
