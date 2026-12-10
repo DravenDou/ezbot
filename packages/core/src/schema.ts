@@ -5,3 +5,5 @@ export * from "./modules/sales/schema.ts";
 export * from "./modules/finance/schema.ts";
 export * from "./modules/activity/schema.ts";
 export * from "./modules/assistant/schema.ts";
+export * from "./modules/history/schema.ts";
+export * from "./modules/scheduler/schema.ts";

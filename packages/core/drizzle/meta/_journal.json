@@ -43,6 +43,20 @@
       "when": 1796825061908,
       "tag": "0005_assistant_and_owner_money",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796917549224,
+      "tag": "0006_history_messages",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796920307382,
+      "tag": "0007_scheduler",
+      "breakpoints": true
     }
   ]
 }

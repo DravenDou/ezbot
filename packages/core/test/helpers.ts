@@ -11,7 +11,7 @@ export function useCore(): Core {
       TRUNCATE setup.business, setup.categories, setup.field_definitions,
         inventory.products, inventory.variants, inventory.stock_movements, inventory.purchases, inventory.purchase_lines,
         sales.sales, sales.sale_lines, finance.transactions, finance.recurring_transactions, finance.owner_draws,
-        finance.savings_goals, finance.savings_movements, assistant.notes, assistant.memories, assistant.documents, activity.activity_log
+        finance.savings_goals, finance.savings_movements, assistant.notes, assistant.memories, assistant.documents, history.messages, scheduler.schedules, activity.activity_log
       RESTART IDENTITY CASCADE`);
   });
   afterAll(async () => {
