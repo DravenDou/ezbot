@@ -1,6 +1,8 @@
 import { randomInt } from "node:crypto";
+import { describeSchedule } from "@eveproy/core";
 import type { TelegramChannelEvents, TelegramFetch, TelegramHandle } from "eve/channels/telegram";
-import { t } from "./locale.ts";
+import { keepReply } from "./history.ts";
+import { locale, t } from "./locale.ts";
 import { plainText, richMarkdown } from "./markdown.ts";
 
 /**
@@ -31,6 +33,11 @@ type Turn = {
 const turns = new Map<string, Turn>();
 /** Último mensaje del usuario por chat, para reaccionar a él (eve no lo expone en los eventos). */
 const lastUserMessage = new Map<string, number>();
+
+/** La última herramienta de tareas programadas (schedule__tasks__*) que pidió algo en cada chat, con sus datos. */
+const scheduleCalls = new Map<string, { op: string; input: Record<string, unknown> }>();
+/** Aviso de aprobación de eve → el nuestro, para cambiarlo también cuando eve lo edita al aprobar. */
+const approvalTexts = new Map<string, string>();
 /** Si Telegram rechaza los borradores enriquecidos (cliente o servidor antiguo), se usan borradores de texto. */
 let richDrafts = true;
 let drafts = true;
@@ -81,6 +88,12 @@ function toolStatus(name: string): string {
     preview_business_template: ["🏪 Preparando tu negocio…", "🏪 Preparing your business…"],
     apply_business_template: ["🏪 Armando tu negocio…", "🏪 Setting up your business…"],
     read_file: ["👀 Leyendo la imagen…", "👀 Reading the image…"],
+    search_history: ["🔎 Buscando en el historial…", "🔎 Searching the history…"],
+    schedule__tasks__create: ["🗓 Programando la tarea…", "🗓 Scheduling the task…"],
+    schedule__tasks__list: ["🗓 Revisando tus tareas programadas…", "🗓 Checking your scheduled tasks…"],
+    list_notes: ["📝 Revisando tus pendientes…", "📝 Checking your to-dos…"],
+    find_documents: ["📎 Buscando el documento…", "📎 Looking for the document…"],
+    owner_money: ["🧍 Calculando tu plata…", "🧍 Working out your money…"],
   };
   const pair = labels[name];
   return pair ? t(pair[0], pair[1]) : t("⚙️ Trabajando…", "⚙️ Working…");
@@ -184,6 +197,8 @@ export const liveChatEvents: TelegramChannelEvents = {
     await tg.startTyping();
     const turn = turnOf(event);
     if (turn) turn.calls.set(data.callId, data.capability.name);
+    const op = /^schedule__tasks__(\w+)$/.exec(data.capability.name)?.[1];
+    if (op) scheduleCalls.set(tg.chatId, { op, input: ((data as { input?: unknown }).input ?? {}) as Record<string, unknown> });
     if (!turn || turn.closed || data.capability.hidden) return;
     // El texto previo a la herramienta (narración) se reemplaza por el paso en curso.
     turn.currentPart = undefined;
@@ -201,7 +216,7 @@ export const liveChatEvents: TelegramChannelEvents = {
   },
 
   "content.completed": async (event, ctx) => {
-    const data = event.data as { kind: string; phase?: string; value?: unknown };
+    const data = event.data as { partId: string; kind: string; phase?: string; value?: unknown };
     if (data.kind !== "text" || data.phase !== "reply" || typeof data.value !== "string" || !data.value.trim()) return;
     const tg = ctx.channel.telegram;
     const turn = turnOf(event);
@@ -215,6 +230,8 @@ export const liveChatEvents: TelegramChannelEvents = {
       rich_message: { markdown: richMarkdown(data.value) },
     });
     if (!sent.ok) await tg.post(plainText(data.value));
+    // Copia para search_history, después de enviar: nunca demora la respuesta.
+    keepReply(tg.chatId, event.scope?.turnId, data.partId, data.value);
   },
 
   "turn.settled": async (event, ctx) => {
@@ -282,10 +299,12 @@ export const liveChatFetch: TelegramFetch = async (input, init) => {
     try {
       const body = JSON.parse(init.body) as { chat_id?: string | number; text?: string; reply_markup?: { inline_keyboard?: Button[][] } };
       restyleKeyboard(body.reply_markup);
-      if (method === "editMessageText" && typeof body.text === "string") body.text = translateResolved(body.text);
+      if (method === "editMessageText" && typeof body.text === "string") body.text = translateResolved(swapApproval(body.text));
       if (method === "sendMessage" && body.chat_id !== undefined) closeChatDrafts(String(body.chat_id));
       // Preguntas y aprobaciones salen en texto plano: sin asteriscos ni almohadillas sueltas.
-      if (method === "sendMessage" && body.reply_markup?.inline_keyboard && typeof body.text === "string") body.text = plainText(body.text);
+      if (method === "sendMessage" && body.reply_markup?.inline_keyboard && typeof body.text === "string") {
+        body.text = plainText(scheduleApproval(String(body.chat_id), body.text));
+      }
       init = { ...init, body: JSON.stringify(body) };
     } catch {
       // Cuerpo no JSON: se envía tal cual.
@@ -293,3 +312,38 @@ export const liveChatFetch: TelegramFetch = async (input, init) => {
   }
   return fetch(input, init);
 };
+
+/**
+ * eve pide aprobación para sus herramientas de tareas programadas con un texto fijo en inglés
+ * ("Approve Create schedule: ventas-semanales?"). Se cambia por uno en el idioma del negocio que dice qué hará y cuándo.
+ */
+function scheduleApproval(chatId: string, text: string): string {
+  const m = /^Approve (Create|Update|Delete|Disable|Enable|Invoke) schedule(?:: (.+))?\?$/s.exec(text);
+  if (!m) return text;
+  const call = scheduleCalls.get(chatId);
+  const input = call?.input ?? {};
+  const label = String(m[2] ?? input.name ?? "").replace(/--[0-9a-f-]{36}$/i, "").replace(/[-_.]+/g, " ").trim();
+  const task = (input.payload as { task?: unknown } | undefined)?.task;
+  const expression = input.expression as Parameters<typeof describeSchedule>[0] | undefined;
+  const when = expression ? describeSchedule(expression, locale()) : null;
+  const details = [typeof task === "string" ? task : null, when ? `⏰ ${when[0]!.toUpperCase()}${when.slice(1)}` : null].filter(Boolean).join("\n");
+  const head = {
+    Create: t("🗓 ¿Programo esta tarea?", "🗓 Schedule this task?"),
+    Update: t(`🗓 ¿Cambio la tarea «${label}»?`, `🗓 Change the task "${label}"?`),
+    Delete: t(`🗑 ¿Borro la tarea programada «${label}»?`, `🗑 Delete the scheduled task "${label}"?`),
+    Disable: t(`⏸ ¿Pauso la tarea «${label}»?`, `⏸ Pause the task "${label}"?`),
+    Enable: t(`▶️ ¿Vuelvo a activar la tarea «${label}»?`, `▶️ Turn the task "${label}" back on?`),
+    Invoke: t(`▶️ ¿Corro ahora la tarea «${label}»?`, `▶️ Run the task "${label}" now?`),
+  }[m[1] as "Create"];
+  const out = details ? `${head}\n\n${details}` : head;
+  approvalTexts.set(text, out);
+  if (approvalTexts.size > 50) approvalTexts.delete(approvalTexts.keys().next().value!);
+  return out;
+}
+
+function swapApproval(text: string): string {
+  const idx = text.lastIndexOf("\n\n");
+  const head = idx < 0 ? text : text.slice(0, idx);
+  const mine = approvalTexts.get(head);
+  return mine ? `${mine}${idx < 0 ? "" : text.slice(idx)}` : text;
+}

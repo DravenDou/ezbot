@@ -413,7 +413,8 @@ const agent = spawn(join(AGENT_DIR, "node_modules/.bin/eve"), ["start", "--host"
     DATABASE_URL: DB_URL,
     WORKFLOW_POSTGRES_WORKER_CONCURRENCY: process.env.WORKFLOW_POSTGRES_WORKER_CONCURRENCY ?? "10",
     WORKFLOW_POSTGRES_MAX_POOL_SIZE: "12",
-    EVE_SCHEDULES_DISABLED: "1",
+    // Los relojes (resumen diario, avisos, tareas programadas) van apagados salvo con SIM_SCHEDULES=on.
+    ...(process.env.SIM_SCHEDULES === "on" ? {} : { EVE_SCHEDULES_DISABLED: "1" }),
     TELEGRAM_BOT_TOKEN: TOKEN,
     TELEGRAM_BOT_USERNAME: "eveproy_sim_bot",
     TELEGRAM_WEBHOOK_SECRET_TOKEN: SECRET,

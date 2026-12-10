@@ -171,18 +171,30 @@ const isReply = (c: Call) => (c.method === "sendMessage" || c.method === "editMe
 const isFinal = (c: Call) => isReply(c) && /^(RESULT|ECHO|NO_TOOL)/.test(c.body.text);
 const isApproval = (c: Call) => c.method === "sendMessage" && Boolean(c.body.reply_markup?.inline_keyboard);
 
+/**
+ * La respuesta final de un mensaje puede llegar dos veces (el texto y luego su edición). La copia que llega tarde
+ * no es la respuesta del mensaje siguiente: se ignora una respuesta igual a la anterior que llega poco después.
+ */
+let lastFinal: Call | undefined;
+const repeated = (c: Call) => lastFinal !== undefined && (c === lastFinal || (c.body.text === lastFinal.body.text && c.at - lastFinal.at < 5000));
+async function nextFinal(since: number): Promise<Call | undefined> {
+  const hit = await waitFor((c) => isFinal(c) && !repeated(c), since);
+  if (hit) lastFinal = hit;
+  return hit;
+}
+
 /** Envía un mensaje del dueño y devuelve la respuesta final del agente. */
 async function say(text: string): Promise<string> {
   const since = Date.now();
   await post(message(OWNER, { text }));
-  return (await waitFor(isFinal, since))?.body.text ?? "(no reply)";
+  return (await nextFinal(since))?.body.text ?? "(no reply)";
 }
 
 /** Envía un mensaje cuya herramienta pide aprobación, pulsa "Approve" y devuelve el resultado. */
 async function sayAndApprove(text: string): Promise<{ prompt: string; result: string }> {
   const since = Date.now();
   await post(message(OWNER, { text }));
-  const ask = await waitFor((c) => isApproval(c) || isFinal(c), since);
+  const ask = await waitFor((c) => isApproval(c) || (isFinal(c) && !repeated(c)), since);
   const button = (ask?.body.reply_markup?.inline_keyboard as { text: string; callback_data: string }[][] | undefined)
     ?.flat()
     .find((b) => /approve|aprobar/i.test(b.text));
@@ -197,7 +209,7 @@ async function sayAndApprove(text: string): Promise<{ prompt: string; result: st
       message: { message_id: messageId, date: 0, chat: { id: OWNER, type: "private" } },
     },
   });
-  return { prompt: ask!.body.text, result: (await waitFor(isFinal, approvedAt))?.body.text ?? "(no reply)" };
+  return { prompt: ask!.body.text, result: (await nextFinal(approvedAt))?.body.text ?? "(no reply)" };
 }
 
 const results: { name: string; ok: boolean; info: string }[] = [];
@@ -361,7 +373,7 @@ try {
     // Foto de una factura: queda guardada como documento #1 y el agente la archiva y la reenvía.
     const photoAt = Date.now();
     await post(message(OWNER, { caption: "mock: save_document {\"title\":\"Factura Ferrosur\",\"kind\":\"invoice\",\"tags\":[\"ferrosur\"]}", photo: [{ file_id: "photo-e2e-1", file_unique_id: "uniq-photo-1", width: 800, height: 600, file_size: 68 }] }));
-    const filed = (await waitFor(isFinal, photoAt))?.body.text ?? "(no reply)";
+    const filed = (await nextFinal(photoAt))?.body.text ?? "(no reply)";
     check("a photo is kept and filed as a document", /"filed":true/.test(filed) && /Factura Ferrosur/.test(filed), filed);
     const found = await say('mock: find_documents {"query":"factura ferrosur"}');
     check("find_documents finds it", /"number":1/.test(found) && /Factura Ferrosur/.test(found) && !/photo-e2e-1/.test(found), found);
@@ -372,6 +384,40 @@ try {
 
     // La respuesta de send_document puede llegar dos veces (texto y luego su edición): se espera a que termine.
     await new Promise((r) => setTimeout(r, 2000));
+    // Historial: el canal copia cada mensaje y su respuesta; search_history los encuentra después,
+    // sin devolver el mensaje que se está respondiendo, y busca también en pendientes y documentos.
+    await say("La patente municipal la pagué el lunes en la alcaldía");
+    const recalled = await say('mock: search_history {"query":"patente alcaldia","sources":["chat"]}');
+    check(
+      "search_history finds an earlier chat message with the bot's answer",
+      /"who":"owner"/.test(recalled) && /La patente municipal la pagué/.test(recalled) && /"context":"ECHO La patente/.test(recalled),
+      recalled,
+    );
+    check("search_history leaves out the current turn", !/mock: search_history/.test(recalled), recalled);
+    const records = await say('mock: search_history {"query":"ferrosur","sources":["note","document"]}');
+    check("search_history also finds to-dos and documents", /"source":"note"/.test(records) && /"source":"document"/.test(records), records);
+
+    // Tareas programadas: eve genera schedule__tasks__* sobre nuestro proveedor en Postgres. Crear pide aprobación;
+    // una corrida abre una conversación nueva en el chat del dueño con "[scheduled_task] …".
+    const plan = await sayAndApprove(
+      'mock: schedule__tasks__create {"name":"ventas-semanales","expression":{"type":"cron","cron":"0 18 * * 5"},"payload":{"task":"Mándame las ventas de la semana"}}',
+    );
+    const taskName = /"name":"(ventas-semanales--[^"]+)"/.exec(plan.result)?.[1];
+    check("a scheduled task is created after approval", Boolean(taskName) && /"state":"active"/.test(plan.result), `${plan.prompt} | ${plan.result}`);
+    check("a task without timezone runs in the business timezone", /"timezone":"America\/La_Paz"/.test(plan.result), plan.result);
+    check("the approval says what the task does and when", /Mándame las ventas de la semana/.test(plan.prompt) && /Cada viernes a las 18:00/.test(plan.prompt), plan.prompt);
+    const listed = await say("mock: schedule__tasks__list {}");
+    check("scheduled tasks are listed", Boolean(taskName) && listed.includes(taskName!), listed);
+    const wrongCron = await say('mock: schedule__tasks__create {"name":"x","expression":{"type":"cron","cron":"0 9 * * MON"},"payload":{"task":"revisar stock"}}');
+    check("a cron with day names is refused before asking", !/^RESULT \{"name"/.test(wrongCron) && /MON|names|numbers/i.test(wrongCron), wrongCron);
+    const runAt = Date.now();
+    const ran = await sayAndApprove(`mock: schedule__tasks__invoke {"name":"${taskName}"}`);
+    const delivered = await waitFor((c) => isReply(c) && /^ECHO \[scheduled_task\] ventas-semanales: Mándame las ventas/.test(c.body.text), runAt, 20_000);
+    check("running a task sends it to the owner's chat", Boolean(delivered), `${ran.result} | ${delivered?.body.text ?? "(nothing)"}`);
+    const paused = await sayAndApprove(`mock: schedule__tasks__disable {"name":"${taskName}"}`);
+    check("a scheduled task can be paused", /"state":"inactive"/.test(paused.result), paused.result);
+    await new Promise((r) => setTimeout(r, 1500));
+
     const goal = await sayAndApprove('mock: create_savings_goal {"name":"Moto","target":5000}');
     check("a savings goal is created after approval", /Moto/.test(goal.prompt) && /"target":5000/.test(goal.result), `${goal.prompt} | ${goal.result}`);
     const draw = await say('mock: record_owner_draw {"amount":300,"goal":"moto"}');
@@ -437,7 +483,7 @@ try {
     asrTranscript = 'mock: search_products {"query":"martillo"}';
     const since = Date.now();
     await post(message(OWNER, { voice: { file_id: "voice-1", file_unique_id: "v1", duration: 1, mime_type: "audio/ogg" } }));
-    const reply = (await waitFor(isFinal, since))?.body.text ?? "(no reply)";
+    const reply = (await nextFinal(since))?.body.text ?? "(no reply)";
     const asr = asrRequests.at(-1);
     check("voice note is converted to WAV for the ASR API", asr?.audioHead === "RIFF" && asr.request.audioEncoding === "WAV", JSON.stringify(asr));
     check("the transcript reaches the agent as the user's message", /Martillo de uña/.test(reply), reply);

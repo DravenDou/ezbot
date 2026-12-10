@@ -2,6 +2,7 @@ import { defaultTelegramAuth, telegramChannel, type TelegramContext, type Telegr
 import { allowedTelegramIds } from "../lib/access.ts";
 import { runCommand } from "../lib/commands.ts";
 import { core } from "../lib/core.ts";
+import { keepOwnerMessage } from "../lib/history.ts";
 import { acknowledge, liveChatEvents, liveChatFetch } from "../lib/live-chat.ts";
 import { refreshLocale } from "../lib/locale.ts";
 import { handleReminderButton } from "../lib/reminders.ts";
@@ -51,6 +52,9 @@ export default telegramChannel({
           : `<voice_note>The user sent a voice note but it could not be transcribed. Ask them, in their language, to repeat it or type it.</voice_note>`,
       );
     }
+
+    // Copia buscable con search_history (texto, pie de foto o la transcripción de la nota de voz).
+    keepOwnerMessage(message.chat.id, message.messageId, message.text || message.caption);
 
     return { auth: defaultTelegramAuth(message), context };
   },

@@ -2,6 +2,7 @@ import { formatMoney } from "@eveproy/core";
 import { defineDynamic, defineInstructions } from "eve/instructions";
 import { syncCommandMenu } from "../lib/commands.ts";
 import { core } from "../lib/core.ts";
+import { ONBOARDING } from "../lib/onboarding.ts";
 import { refreshLocale } from "../lib/locale.ts";
 
 /**
@@ -13,7 +14,7 @@ export default defineDynamic(async () => {
   const snapshot = await core().setup.getSnapshot();
   if (!snapshot) {
     return defineInstructions({
-      content: "<business>\nstatus: NOT CONFIGURED. Run the onboarding (see the Onboarding section).\n</business>",
+      content: `<business>\nstatus: NOT CONFIGURED. Run the onboarding below.\n</business>\n\n${ONBOARDING}`,
     });
   }
   const { business, categories, fields } = snapshot;
