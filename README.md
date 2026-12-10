@@ -18,8 +18,10 @@ The chat uses the newer Telegram bot features:
 - Fixed expenses like rent or salaries that record themselves on their day.
 - Excel exports of the inventory, sales, income and expenses, or purchases, sent to the chat.
 - To-dos and reminders ("call Ferrosur tomorrow at 10"). The reminder arrives at that time with Done and +1 hour buttons, and the morning briefing lists the day's to-dos.
+- Tasks it does by itself on a schedule ("every Friday at 6 pm send me the week's sales"). You approve each one with a button that says what it will do and when, and you can list, pause or delete them by asking.
 - It remembers what you tell it to ("I close at 2 pm on Saturdays") and uses it later.
 - Photos and PDFs you send are kept. File an invoice or a warranty and ask for it months later; warranties close to expiring show up in the briefing.
+- It can look things up in everything said in the chat and everything recorded ("what did Ferrosur say about the cement price?"). Postgres full-text search does the work and the model only reads the few best matches, so a year of chat costs a few hundred tokens per question instead of the whole history. "Forget what I told you about…" deletes those messages, and messages older than a year are dropped (`HISTORY_RETENTION_DAYS`).
 - Your own money apart from the business: what you take out for yourself doesn't count as an expense, it tells you how much you can still take this month, and it tracks savings goals.
 - The Panel button opens the dashboard inside Telegram, signed in with your Telegram account.
 
@@ -27,8 +29,8 @@ It works in Spanish and English, with any currency.
 
 ## What's in the repo
 
-- `packages/core`: the business logic. Seven modules (setup, inventory, sales, finance, activity, insights, and assistant for the owner's to-dos, memory and documents). Each one that stores data has its own Postgres schema. Modules talk to each other through events that run inside the same transaction, so a sale and its income entry are saved together or not at all.
-- `apps/agent`: the eve agent. Telegram channel, tools on top of core, the chat widgets, instructions, a memory slot backed by Postgres, and schedules for the morning briefing, the daily summary and reminders.
+- `packages/core`: the business logic. Nine modules (setup, inventory, sales, finance, activity, insights, assistant for the owner's to-dos, memory and documents, history, the searchable copy of the chat, and scheduler, where the scheduled tasks are kept). Each one that stores data has its own Postgres schema. Modules talk to each other through events that run inside the same transaction, so a sale and its income entry are saved together or not at all.
+- `apps/agent`: the eve agent. Telegram channel, tools on top of core, the chat widgets, instructions, a memory slot backed by Postgres, and schedules for the morning briefing, the daily summary, reminders and the history cleanup. The instructions keep only what every message needs; procedures for less common tasks (reports, invoices, price changes, the owner's money, scheduled tasks…) are eve skills the model loads when a request needs them. Scheduled tasks use eve's dynamic schedules with a Postgres provider, so they run on any server, not only on Vercel.
 - `apps/dashboard`: Next.js dashboard. Live updates come from Postgres `LISTEN/NOTIFY` over server-sent events.
 
 The agent never writes code. When you ask for a new category, field, unit or payment method, it adds it as data through a tool, and asks you to confirm first. Tools for each module only show up once that module is turned on.
@@ -87,7 +89,10 @@ Set `LLM_PROVIDER` to `meta` (default, `muse-ember-1.1`), `anthropic` or `gatewa
 pnpm --filter @eveproy/core test          # business rules against Postgres
 pnpm --filter @eveproy/agent test:e2e     # built agent + fake Telegram + scripted model
 pnpm --filter @eveproy/agent test:live    # a full conversation with the real model
+pnpm --filter @eveproy/agent eval         # eve evals with the real model on a demo database
 ```
+
+The evals check that the agent picks the right tool and skill and that replies have the expected shape: reminders vs scheduled tasks, history lookups, the morning briefing, reports and price changes. They reset their own database (`eveproy_eval_demo`) and never send anything to Telegram.
 
 ## License
 

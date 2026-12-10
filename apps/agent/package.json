@@ -15,7 +15,8 @@
     "test:e2e": "eve build && node test/e2e.ts",
     "webhook:set": "node scripts/register-webhook.ts",
     "test:live": "eve build && node --env-file-if-exists=.env test/live.ts",
-    "sim": "eve build && node --env-file-if-exists=.env dev/telegram-sim.ts"
+    "sim": "eve build && node --env-file-if-exists=.env dev/telegram-sim.ts",
+    "eval": "node scripts/eval.ts"
   },
   "engines": {
     "node": "26.x"

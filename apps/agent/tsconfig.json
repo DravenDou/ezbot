@@ -17,6 +17,7 @@
     "agent/**/*.ts",
     "test/**/*.ts",
     "scripts/**/*.ts",
-    "dev/**/*.ts"
+    "dev/**/*.ts",
+    "evals/**/*.ts"
   ]
 }
