@@ -47,6 +47,17 @@ function modelIdFor(provider: Provider): string {
   return DEFAULT_MODELS[provider];
 }
 
+/**
+ * Caché del prompt en Anthropic. Por defecto 1 hora: el dueño escribe a ratos, con pausas de más de 5 minutos,
+ * y con la caché normal casi cada mensaje volvería a pagar toda la conversación. PROMPT_CACHE_TTL=5m la deja en 5 minutos.
+ * Solo aplica a Anthropic: en otros proveedores eve trataría al modelo como si fuera de Anthropic.
+ */
+export function modelOptions(): { promptCache: { anthropic: { ttl?: "1h" } } } | undefined {
+  const provider = resolveProvider();
+  if (provider !== "anthropic" && !(provider === "gateway" && modelIdFor("gateway").startsWith("anthropic/"))) return undefined;
+  return { promptCache: { anthropic: process.env.PROMPT_CACHE_TTL === "5m" ? {} : { ttl: "1h" } } };
+}
+
 /** Un id string se enruta por AI Gateway; una instancia llama al proveedor directo. */
 export function selectModel(): EveLanguageModel | string {
   const provider = resolveProvider();
@@ -81,12 +92,18 @@ function scriptedModel() {
     modelId: "scripted",
     provider: "eveproy-test",
     respond: ({ messages, lastUserMessage, toolResults, tools }) => {
-      if (messages.at(-1)?.role === "tool") return `RESULT ${JSON.stringify(toolResults.at(-1)?.output)}`;
-      const match = /^mock:\s*(\w+)\s*(\{.*\})?\s*$/s.exec((lastUserMessage ?? "").trim());
-      if (!match) return `ECHO ${lastUserMessage}`;
+      // Las notas que agrega el sistema (<clock>, <owner_memory>) no son mensajes del usuario.
+      const injected = (m: (typeof messages)[number]) => m.role === "user" && /^\s*<(clock|owner_memory)>/.test(m.text);
+      const last = [...messages].reverse().find((m) => !injected(m));
+      if (last?.role === "tool") return `RESULT ${JSON.stringify(toolResults.at(-1)?.output)}`;
+      // eve agrega "Attached file …" al texto de un mensaje con foto.
+      const said = (lastUserMessage ?? "").replace(/Attached file .*$/s, "").trim();
+      const match = /^mock:\s*(\w+)\s*(\{.*\})?\s*$/s.exec(said);
+      if (!match) return `ECHO ${said}`;
       const name = match[1]!;
       if (!tools.some((tool) => tool.name === name)) return `NO_TOOL ${name}`;
       return { toolCalls: [{ name, input: JSON.parse(match[2] ?? "{}") }] };
     },
   });
 }
+

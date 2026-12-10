@@ -182,9 +182,20 @@ async function botApi(method: string, body: any, res: ServerResponse) {
       emit({ type: "bot", id, text: markdown, markdown: true, keyboard: keyboardOf(body.reply_markup), forceReply: false });
       return json(res, 200, { ok: true, result: { message_id: id, date: now, chat } });
     }
+    case "sendPhoto":
     case "sendDocument": {
       const id = nextMessageId++;
-      const document = typeof body.document === "object" ? body.document : null;
+      // Reenvío por file_id (documentos guardados): se muestra el archivo que el usuario subió antes.
+      const ref = String(body.photo ?? body.document ?? "");
+      const stored = typeof (body.photo ?? body.document) === "string" ? files.get(ref) : undefined;
+      if (typeof (body.photo ?? body.document) === "string" && !stored) {
+        return json(res, 400, { ok: false, error_code: 400, description: "Bad Request: wrong file identifier" });
+      }
+      const document = stored
+        ? { name: ref.split("/").pop() ?? ref, size: stored.bytes.length, url: `/files/${ref}` }
+        : typeof body.document === "object"
+          ? body.document
+          : null;
       emit({ type: "bot", id, text: String(body.caption ?? ""), document, keyboard: keyboardOf(body.reply_markup), forceReply: false });
       return json(res, 200, {
         ok: true,

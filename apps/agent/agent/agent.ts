@@ -1,9 +1,11 @@
 import { defineAgent } from "eve";
-import { selectModel } from "./lib/model.ts";
+import { modelOptions, selectModel } from "./lib/model.ts";
 
 export default defineAgent({
   // Meta, Anthropic o AI Gateway según las keys disponibles (ver lib/model.ts).
   model: selectModel(),
+  // Caché de 1 hora del prompt en Anthropic (ver lib/model.ts).
+  ...(modelOptions() ? { modelOptions: modelOptions() } : {}),
   // Sin bash, web ni edición de archivos: el agente solo usa las herramientas del negocio.
   defaultTools: false,
   experimental: {

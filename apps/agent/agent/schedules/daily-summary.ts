@@ -25,6 +25,9 @@ export default defineSchedule({
     if (config.modules.includes("sales")) data.sales = await c.sales.report({ from: date, to: date });
     if (config.modules.includes("finance")) data.finance = await c.finance.summary({ from: date, to: date });
     if (config.modules.includes("inventory")) data.restock = await c.inventory.lowStock();
+    // Lo que quedó sin hacer hoy (los sin fecha no: serían siempre los mismos).
+    const agenda = await c.assistant.agenda();
+    data.tasksStillOpenToday = [...agenda.overdue, ...agenda.today].map((n) => ({ number: n.number, text: n.text }));
 
     waitUntil(
       to(telegram, { chatId: config.ownerChatId }).send(`[daily_summary] ${JSON.stringify(data)}`, { auth: appAuth }),

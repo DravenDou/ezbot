@@ -62,6 +62,11 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
 const fake = createServer(async (req, res) => {
   const url = req.url ?? "";
   const raw = await readBody(req);
+  if (url.startsWith("/file/bot") && url.includes("/photos/")) {
+    // Basta con la cabecera JPEG: el modelo guionado no mira la imagen.
+    res.writeHead(200, { "content-type": "image/jpeg" });
+    return res.end(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64)]));
+  }
   if (url.startsWith("/file/bot")) {
     res.writeHead(200, { "content-type": "audio/ogg" });
     return res.end(voiceOgg);
@@ -101,8 +106,11 @@ const fake = createServer(async (req, res) => {
     return res.end(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: INPUT_MEDIA_WIDGET_NOT_ALLOWED" }));
   }
   let result: unknown = true;
-  if (method === "getFile") result = { file_id: body.file_id, file_path: "voice/file_1.oga" };
-  if (method === "sendMessage" || method === "editMessageText" || method === "sendWidget" || method === "sendDocument") {
+  if (method === "getFile") {
+    const photo = String(body.file_id).startsWith("photo");
+    result = { file_id: body.file_id, file_path: photo ? `photos/${body.file_id}.jpg` : "voice/file_1.oga", file_size: 68 };
+  }
+  if (method === "sendMessage" || method === "editMessageText" || method === "sendWidget" || method === "sendDocument" || method === "sendPhoto") {
     call.messageId = ++messageId;
     result = { message_id: call.messageId, date: Math.floor(Date.now() / 1000), chat: { id: Number(body.chat_id), type: "private" }, text: body.text };
   }
@@ -319,6 +327,59 @@ try {
       /"sent":true/.test(exported) && /^reporte_.*\.xlsx$/.test(String(file?.body.document?.name)) && file?.body.document?.head === "PK",
       `${exported.slice(0, 160)} | ${JSON.stringify(file?.body ?? null).slice(0, 160)}`,
     );
+  }
+
+  // Asistente personal: pendientes con aviso, memoria, documentos, retiros y metas
+  {
+    const added = await say('mock: add_note {"text":"Llamar a Ferrosur","dueTime":"23:59"}');
+    check("add_note saves a task with a reminder", /"number":1/.test(added) && /"remind":true/.test(added) && /"dueTime":"23:59"/.test(added), added);
+    const today = await say('mock: list_notes {"view":"today"}');
+    check("list_notes shows today's tasks", /Llamar a Ferrosur/.test(today), today);
+
+    // El botón ✅ Hecho de un aviso llega como callback_query y lo maneja el canal, sin pasar por el modelo.
+    const since = Date.now();
+    await post({
+      callback_query: {
+        id: `cb-note-${since}`,
+        from: { id: OWNER, is_bot: false, first_name: "Test" },
+        chat_instance: "e2e",
+        data: "nt:d:1",
+        message: { message_id: 999, date: 0, chat: { id: OWNER, type: "private" }, text: "⏰ Recordatorio · 23:59\nLlamar a Ferrosur" },
+      },
+    });
+    const answered = await waitFor((c) => c.method === "answerCallbackQuery" && c.body.callback_query_id === `cb-note-${since}`, since, 8000);
+    const edited = await waitFor((c) => c.method === "editMessageText" && c.body.message_id === 999, since, 8000);
+    check("reminder Done button closes the task", /Hecho|Done/.test(String(answered?.body.text)) && /Hecho|Done/.test(String(edited?.body.text)), JSON.stringify(answered?.body ?? null));
+    const done = await say('mock: list_notes {"view":"done"}');
+    check("the task shows as done", /Llamar a Ferrosur/.test(done) && /"status":"done"/.test(done), done);
+
+    const remembered = await say('mock: memory__remember {"text":"Los sábados cierro a las 14:00"}');
+    check("memory remembers a fact", /"ok":true/.test(remembered) && /sábados/.test(remembered), remembered);
+    const forgotten = await say('mock: memory__forget {"query":"sábados"}');
+    check("memory forgets it", /"forgotten"/.test(forgotten), forgotten);
+
+    // Foto de una factura: queda guardada como documento #1 y el agente la archiva y la reenvía.
+    const photoAt = Date.now();
+    await post(message(OWNER, { caption: "mock: save_document {\"title\":\"Factura Ferrosur\",\"kind\":\"invoice\",\"tags\":[\"ferrosur\"]}", photo: [{ file_id: "photo-e2e-1", file_unique_id: "uniq-photo-1", width: 800, height: 600, file_size: 68 }] }));
+    const filed = (await waitFor(isFinal, photoAt))?.body.text ?? "(no reply)";
+    check("a photo is kept and filed as a document", /"filed":true/.test(filed) && /Factura Ferrosur/.test(filed), filed);
+    const found = await say('mock: find_documents {"query":"factura ferrosur"}');
+    check("find_documents finds it", /"number":1/.test(found) && /Factura Ferrosur/.test(found) && !/photo-e2e-1/.test(found), found);
+    const resendAt = Date.now();
+    const resent = await say('mock: send_document {"number":1}');
+    const photo = await waitFor((c) => c.method === "sendPhoto", resendAt, 5000);
+    check("send_document sends the original file back", /"sent":true/.test(resent) && photo?.body.photo === "photo-e2e-1", `${resent} | ${JSON.stringify(photo?.body ?? null)}`);
+
+    // La respuesta de send_document puede llegar dos veces (texto y luego su edición): se espera a que termine.
+    await new Promise((r) => setTimeout(r, 2000));
+    const goal = await sayAndApprove('mock: create_savings_goal {"name":"Moto","target":5000}');
+    check("a savings goal is created after approval", /Moto/.test(goal.prompt) && /"target":5000/.test(goal.result), `${goal.prompt} | ${goal.result}`);
+    const draw = await say('mock: record_owner_draw {"amount":300,"goal":"moto"}');
+    check("an owner withdrawal goes to the goal", /"amount":300/.test(draw) && /"saved":300/.test(draw), draw);
+    const mine = await say("mock: owner_money {}");
+    check("owner_money separates withdrawals from profit", /"withdrawn":300/.test(mine) && /"safeToWithdraw"/.test(mine), mine);
+    const summary = await say("mock: finance_summary {}");
+    check("a withdrawal is not an expense", /"ownerDraws":300/.test(summary), summary);
   }
 
   // Widgets: panel fijado y caja rápida (venta con un toque, por widget_query)

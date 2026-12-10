@@ -1,4 +1,4 @@
-import { formatMoney, localDateParts } from "@eveproy/core";
+import { formatMoney } from "@eveproy/core";
 import { defineDynamic, defineInstructions } from "eve/instructions";
 import { syncCommandMenu } from "../lib/commands.ts";
 import { core } from "../lib/core.ts";
@@ -19,7 +19,6 @@ export default defineDynamic(async () => {
   const { business, categories, fields } = snapshot;
   // El menú "/" de Telegram sigue el idioma del negocio.
   syncCommandMenu(business.locale);
-  const now = localDateParts(new Date(), business.timezone);
   const byModule = (m: string) => categories.filter((c) => c.module === m);
 
   const lines = [
@@ -30,7 +29,9 @@ export default defineDynamic(async () => {
     `language: ${business.locale}`,
     `modules: ${business.modules.join(", ")}`,
     `currency: ${business.currency} (write money like this: ${formatMoney(business, 1234.5)})`,
-    `timezone: ${business.timezone} (local date ${now.date}, hour ${now.hour}:00)`,
+    // La fecha y la hora van en <clock> (instructions/clock.ts): si estuvieran aquí, cada hora cambiaría el
+    // prompt de sistema y el modelo tendría que volver a leer toda la conversación sin caché.
+    `timezone: ${business.timezone}`,
     `daily summary hour: ${business.dailySummaryHour}:00`,
     `morning briefing hour: ${business.briefingHour}:00`,
     `payment methods: ${business.paymentMethods.join(", ") || "-"}`,

@@ -17,14 +17,18 @@ The chat uses the newer Telegram bot features:
 - Price changes in bulk ("raise paint 10% and round to 0.50"). The confirmation lists every old and new price.
 - Fixed expenses like rent or salaries that record themselves on their day.
 - Excel exports of the inventory, sales, income and expenses, or purchases, sent to the chat.
+- To-dos and reminders ("call Ferrosur tomorrow at 10"). The reminder arrives at that time with Done and +1 hour buttons, and the morning briefing lists the day's to-dos.
+- It remembers what you tell it to ("I close at 2 pm on Saturdays") and uses it later.
+- Photos and PDFs you send are kept. File an invoice or a warranty and ask for it months later; warranties close to expiring show up in the briefing.
+- Your own money apart from the business: what you take out for yourself doesn't count as an expense, it tells you how much you can still take this month, and it tracks savings goals.
 - The Panel button opens the dashboard inside Telegram, signed in with your Telegram account.
 
 It works in Spanish and English, with any currency.
 
 ## What's in the repo
 
-- `packages/core`: the business logic. Five modules (setup, inventory, sales, finance, activity), each with its own Postgres schema. Modules talk to each other through events that run inside the same transaction, so a sale and its income entry are saved together or not at all.
-- `apps/agent`: the eve agent. Telegram channel, tools on top of core, the chat widgets, instructions, and hourly schedules for the morning briefing and the daily summary.
+- `packages/core`: the business logic. Seven modules (setup, inventory, sales, finance, activity, insights, and assistant for the owner's to-dos, memory and documents). Each one that stores data has its own Postgres schema. Modules talk to each other through events that run inside the same transaction, so a sale and its income entry are saved together or not at all.
+- `apps/agent`: the eve agent. Telegram channel, tools on top of core, the chat widgets, instructions, a memory slot backed by Postgres, and schedules for the morning briefing, the daily summary and reminders.
 - `apps/dashboard`: Next.js dashboard. Live updates come from Postgres `LISTEN/NOTIFY` over server-sent events.
 
 The agent never writes code. When you ask for a new category, field, unit or payment method, it adds it as data through a tool, and asks you to confirm first. Tools for each module only show up once that module is turned on.
@@ -75,7 +79,7 @@ Only `/eve/` on the agent needs to be public. Telegram calls are checked against
 
 ## Models
 
-Set `LLM_PROVIDER` to `meta` (default, `muse-ember-1.1`), `anthropic` or `gateway`. If that provider has no key, it uses one that does. Voice notes are transcribed with Meta's `muse-voice-transcribe-1.0`, and the AI Gateway is the fallback.
+Set `LLM_PROVIDER` to `meta` (default, `muse-ember-1.1`), `anthropic` or `gateway`. If that provider has no key, it uses one that does. With Anthropic the prompt cache lasts an hour (`PROMPT_CACHE_TTL=5m` for the default five minutes), and the date and time reach the model as a separate note so the system prompt never changes during the day. Voice notes are transcribed with Meta's `muse-voice-transcribe-1.0`, and the AI Gateway is the fallback.
 
 ## Tests
 

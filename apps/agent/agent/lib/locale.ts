@@ -28,3 +28,11 @@ export function money(value: number): string {
 export function t(es: string, en: string): string {
   return cached === "es" ? es : en;
 }
+
+/** Fecha local legible para textos síncronos: "2027-03-31" -> "31 de marzo de 2027" / "March 31, 2027". */
+export function dateLabel(date: string): string {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return new Intl.DateTimeFormat(cached === "es" ? "es-419" : "en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(
+    Date.UTC(y, m - 1, d),
+  );
+}

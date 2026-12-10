@@ -3,6 +3,8 @@ import { allowedTelegramIds } from "../lib/access.ts";
 import { runCommand } from "../lib/commands.ts";
 import { core } from "../lib/core.ts";
 import { acknowledge, liveChatEvents, liveChatFetch } from "../lib/live-chat.ts";
+import { refreshLocale } from "../lib/locale.ts";
+import { handleReminderButton } from "../lib/reminders.ts";
 import { transcribeVoiceNote } from "../lib/transcribe.ts";
 
 /** Permite apuntar a un Bot API server propio o a un Telegram falso en pruebas. */
@@ -35,6 +37,8 @@ export default telegramChannel({
     acknowledge(ctx.telegram, message.chat.id, Number(message.messageId));
 
     const context: string[] = [];
+    const filed = await keepFiles(message);
+    if (filed) context.push(filed);
     const voice = voiceFileOf(message);
     if (voice) {
       const transcript = await transcribeIncomingVoice(ctx, voice.fileId);
@@ -50,7 +54,46 @@ export default telegramChannel({
 
     return { auth: defaultTelegramAuth(message), context };
   },
+  // Botones de los avisos de pendientes (✅ Hecho / ⏰ +1 hora). Las aprobaciones las maneja eve.
+  async onCallbackQuery(ctx, query) {
+    if (!allowed.has(query.from.id)) return;
+    await refreshLocale();
+    await handleReminderButton(ctx.telegram, query);
+  },
 });
+
+/**
+ * Cada foto o PDF que llega queda guardado como documento (el archivo sigue en Telegram: se guarda su file_id).
+ * El agente decide si archivarlo con título según lo que el usuario pidió.
+ */
+async function keepFiles(message: TelegramMessage): Promise<string | null> {
+  const files = message.attachments.filter((a) => a.kind === "photo" || a.kind === "document");
+  // Telegram manda cada foto en varios tamaños: se guarda la más grande.
+  const photo = files.filter((a) => a.kind === "photo").sort((a, b) => (b.size ?? 0) - (a.size ?? 0))[0];
+  const keep = [...(photo ? [photo] : []), ...files.filter((a) => a.kind === "document")];
+  const numbers: number[] = [];
+  for (const file of keep) {
+    if (!file.fileUniqueId) continue;
+    try {
+      const doc = await core().assistant.receiveFile({
+        chatId: message.chat.id,
+        fileId: file.fileId,
+        fileUniqueId: file.fileUniqueId,
+        media: file.kind,
+        mimeType: file.mediaType ?? null,
+        fileName: file.fileName ?? null,
+        size: file.size ?? null,
+        caption: message.text || null,
+      });
+      numbers.push(doc.number);
+    } catch (error) {
+      console.error("[telegram] could not keep file", error);
+    }
+  }
+  if (numbers.length === 0) return null;
+  const list = numbers.map((n) => `#${n}`).join(", ");
+  return `<files>The attached file is stored as document ${list} (not filed yet). If it is an invoice, receipt, warranty, contract, ID or anything worth keeping, file it with save_document after doing what the user asked.</files>`;
+}
 
 function voiceFileOf(message: TelegramMessage): { fileId: string; duration?: number } | null {
   const raw = message.raw as { voice?: { file_id?: string; duration?: number }; audio?: { file_id?: string; duration?: number } };
