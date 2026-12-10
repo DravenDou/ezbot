@@ -81,6 +81,8 @@ export type DomainEvents = {
   };
   "recurring.cancelled": { recurringId: string; description: string; amount: number };
   "transaction.voided": { transactionId: string; kind: "income" | "expense"; amount: number; reason: string | null };
+  "draw.recorded": { drawId: string; amount: number; description: string | null; goal: string | null };
+  "draw.voided": { drawId: string; amount: number; reason: string | null };
 };
 
 export type DomainEventName = keyof DomainEvents;

@@ -1,6 +1,7 @@
 import { createDatabase, type Database } from "./shared/db.ts";
 import { EventBus } from "./shared/events.ts";
 import { createActivityModule } from "./modules/activity/index.ts";
+import { createAssistantModule } from "./modules/assistant/index.ts";
 import { createFinanceModule } from "./modules/finance/index.ts";
 import { createInsightsModule } from "./modules/insights/index.ts";
 import { createInventoryModule } from "./modules/inventory/index.ts";
@@ -22,6 +23,8 @@ export function createCore(options: { databaseUrl: string; poolSize?: number }) 
   const finance = createFinanceModule({ db, bus, setup });
   const activity = createActivityModule({ db, bus });
   const insights = createInsightsModule({ db, setup });
+  // Lo personal del dueño (pendientes, memoria, documentos): no publica eventos, así no aparece en la actividad del negocio.
+  const assistant = createAssistantModule({ db, setup });
 
   finance.registerEventHandlers();
   // Actividad al final: registra el evento después de que los demás reaccionaron.
@@ -36,7 +39,7 @@ export function createCore(options: { databaseUrl: string; poolSize?: number }) 
         // Un listener nunca debe deshacer la operación.
       }
     });
-  return { setup, inventory, sales, finance, activity, insights, onChange, db, pool: database.pool, close: database.close };
+  return { setup, inventory, sales, finance, activity, insights, assistant, onChange, db, pool: database.pool, close: database.close };
 }
 
 export type Core = ReturnType<typeof createCore>;
@@ -44,11 +47,13 @@ export type Core = ReturnType<typeof createCore>;
 export { DomainError, isDomainError, type DomainErrorCode } from "./shared/errors.ts";
 export type { DomainEvents, DomainEventName } from "./shared/events.ts";
 export { localDateParts } from "./shared/text.ts";
+export { localClock, normalizeTime, zonedInstant } from "./shared/time.ts";
 export * from "./modules/setup/index.ts";
 export * from "./modules/inventory/index.ts";
 export * from "./modules/sales/index.ts";
 export * from "./modules/finance/index.ts";
 export * from "./modules/activity/index.ts";
 export * from "./modules/insights/index.ts";
+export * from "./modules/assistant/index.ts";
 export * from "./money.ts";
 export { buildXlsx, type XlsxSheet, type XlsxColumn, type XlsxCell } from "./shared/xlsx.ts";

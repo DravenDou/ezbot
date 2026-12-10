@@ -8,4 +8,5 @@ export {
   type TransactionKind,
   type RecurringView,
 } from "./service.ts";
+export type { DrawView, SavingsGoalView } from "./owner.ts";
 export * as financeTables from "./schema.ts";

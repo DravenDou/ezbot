@@ -61,3 +61,58 @@ export const recurringTransactions = financeSchema.table(
     index("recurring_next_on_idx").on(t.nextOn).where(sql`${t.active}`),
   ],
 );
+
+/**
+ * Plata que el dueño saca del negocio para sí. No es un gasto: no baja la ganancia, pero sí la caja.
+ * Si va a una meta de ahorro, `goalId` la enlaza.
+ */
+export const ownerDraws = financeSchema.table(
+  "owner_draws",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    number: serial("number").notNull(),
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+    occurredOn: date("occurred_on").notNull(),
+    description: text("description"),
+    paymentMethod: text("payment_method"),
+    goalId: uuid("goal_id"),
+    /** active | voided */
+    status: text("status").notNull().default("active"),
+    voidReason: text("void_reason"),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("owner_draws_amount_positive", sql`${t.amount} > 0`), index("owner_draws_occurred_on_idx").on(t.occurredOn)],
+);
+
+/** Metas de ahorro del dueño ("Bs 5.000 para la moto en marzo"). */
+export const savingsGoals = financeSchema.table(
+  "savings_goals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    number: serial("number").notNull(),
+    name: text("name").notNull(),
+    target: numeric("target", { precision: 14, scale: 2 }).notNull(),
+    deadline: date("deadline"),
+    /** active | reached | cancelled */
+    status: text("status").notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+  },
+  (t) => [check("savings_goals_target_positive", sql`${t.target} > 0`)],
+);
+
+/** Aportes (positivos) y retiros (negativos) de una meta. */
+export const savingsMovements = financeSchema.table(
+  "savings_movements",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    goalId: uuid("goal_id").notNull(),
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+    occurredOn: date("occurred_on").notNull(),
+    note: text("note"),
+    drawId: uuid("draw_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("savings_movements_amount_nonzero", sql`${t.amount} <> 0`), index("savings_movements_goal_idx").on(t.goalId)],
+);

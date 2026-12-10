@@ -6,6 +6,7 @@ import { money, positiveMoney, round, toNumber } from "../../shared/numbers.ts";
 import { localDateParts } from "../../shared/text.ts";
 import { matchListValue } from "../../shared/lists.ts";
 import { SYSTEM_CATEGORY_KEYS, type Attributes, type SetupModule } from "../setup/index.ts";
+import { createOwnerMoney } from "./owner.ts";
 import { recurringTransactions, transactions } from "./schema.ts";
 
 export type TransactionKind = "income" | "expense";
@@ -196,6 +197,8 @@ export function createFinanceModule({ db, bus, setup }: Deps) {
       income: totalIncome,
       expense: totalExpense,
       balance: round(totalIncome - totalExpense, 2),
+      /** Retiros del dueño: no son gasto (no tocan el balance), pero salen de la caja. */
+      ownerDraws: await owner.ownerDrawsTotal(from, to, tx),
       incomeByCategory: describe(income),
       expenseByCategory: describe(expense),
       byDay: [...days.values()],
@@ -492,7 +495,27 @@ export function createFinanceModule({ db, bus, setup }: Deps) {
     };
   }
 
+  /** Gastos fijos que todavía tocan entre hoy y `until` (contando cada repetición semanal). */
+  async function fixedExpensesUntil(until: string, tx: DbOrTx = db): Promise<number> {
+    let total = 0;
+    for (const r of await listRecurring({}, tx)) {
+      if (r.kind !== "expense") continue;
+      for (let on = r.nextOn, i = 0; on <= until && i < 60; on = nextOccurrence(on, r.frequency, r.dayOfMonth), i++) total += r.amount;
+    }
+    return round(total, 2);
+  }
+
+  const owner = createOwnerMoney({
+    db,
+    bus,
+    setup,
+    profit: async (from, to, tx) => (await summary({ from, to }, tx)).balance,
+    fixedExpensesUntil,
+  });
+
   return {
+    ...owner,
+    fixedExpensesUntil,
     recordTransaction,
     voidTransaction,
     getTransaction,
