@@ -1,4 +1,4 @@
-import { ArrowRight, PackageX, TriangleAlert } from "lucide-react";
+import { ArrowRight, Circle, Clock, PackageX, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { connection } from "next/server";
 import { ActivityFeed } from "@/components/activity-feed.tsx";
@@ -49,6 +49,8 @@ export default async function OverviewPage() {
           <TodayCard data={data} d={d} hours={hours} />
         ) : null}
 
+        <TasksCard agenda={data.agenda} d={d} locale={L} />
+
         {data.forecast ? <RestockCard items={data.forecast} d={d} locale={L} /> : null}
 
         {data.daily ? (
@@ -93,6 +95,11 @@ export default async function OverviewPage() {
               <Fact label={d.monthExpense} value={money(finance.expense, cur, L)} />
               <Fact label={d.monthBalance} value={money(finance.balance, cur, L)} tone={finance.balance < 0 ? "critical" : finance.balance > 0 ? "good" : undefined} />
             </div>
+            {finance.ownerDraws > 0 ? (
+              <p className="-mt-2 mb-5 text-[13px] text-ink-2">
+                <span className="font-medium text-ink">{d.ownerDraws(money(finance.ownerDraws, cur, L))}</span> · {d.ownerDrawsNote}
+              </p>
+            ) : null}
             {finance.income > 0 || finance.expense > 0 ? (
               <FinanceChart data={financeByDay} currency={cur} locale={L} labels={{ income: d.income, expense: d.expense, day: d.day, showTable: d.showTable }} />
             ) : (
@@ -153,6 +160,47 @@ function TodayCard({ data, d, hours }: { data: Ready; d: Dict; hours: string[] }
         />
       </div>
     </section>
+  );
+}
+
+/** Pendientes del negocio para hoy (los atrasados primero). Los personales del dueño no se muestran aquí. */
+function TasksCard({ agenda, d, locale }: { agenda: Ready["agenda"]; d: Dict; locale: string }) {
+  const items = [...agenda.overdue, ...agenda.today];
+  return (
+    <Card
+      title={d.tasks}
+      aside={items.length > 0 ? <span className="tabular rounded-full bg-wash px-2 py-0.5 text-[13px] font-medium text-ink">{items.length}</span> : null}
+    >
+      {items.length === 0 ? (
+        <p className="text-[15px] text-ink-2">{d.tasksNone}</p>
+      ) : (
+        <ul className="divide-y divide-[var(--border)]">
+          {items.slice(0, 8).map((task) => (
+            <li key={task.number} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+              {task.overdue ? (
+                <TriangleAlert aria-hidden className="mt-1 size-4 shrink-0 text-warning" />
+              ) : (
+                <Circle aria-hidden className="mt-1 size-4 shrink-0 text-ink-2" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-base">{task.text}</p>
+                {task.overdue && task.dueOn ? <p className="mt-0.5 text-[13px] text-warning-text">{d.tasksOverdue(longDay(task.dueOn, locale))}</p> : null}
+              </div>
+              {task.dueTime ? (
+                <span className="tabular inline-flex shrink-0 items-center gap-1 text-[13px] text-ink-2">
+                  <Clock aria-hidden className="size-3.5" />
+                  {task.dueTime}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-4 text-[13px] text-ink-2">
+        {agenda.undated.length > 0 ? `${d.tasksUndated(agenda.undated.length)} · ` : ""}
+        {d.tasksHint}
+      </p>
+    </Card>
   );
 }
 

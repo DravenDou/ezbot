@@ -33,6 +33,8 @@ export async function loadOverview() {
     inventory ? c.inventory.summary() : null,
     inventory ? c.insights.stockForecast({ horizon: 7 }) : null,
   ]);
+  // Solo los pendientes del negocio: los personales del dueño se quedan en el chat.
+  const agenda = await c.assistant.agenda({ scope: "business" });
 
   // Ayer hasta la misma hora: la comparación justa a media jornada.
   const yesterdaySoFar = hoursYesterday ? hoursYesterday.slice(0, hour + 1).reduce((a, b) => a + b, 0) : 0;
@@ -70,6 +72,7 @@ export async function loadOverview() {
     financeByDay,
     inventory: stock,
     forecast,
+    agenda,
   };
 }
 

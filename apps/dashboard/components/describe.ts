@@ -74,6 +74,15 @@ export function describeEvent(type: string, data: D, locale: string, currency: s
       };
     case "recurring.cancelled":
       return { text: es ? `Gasto fijo cancelado: ${data.description}` : `Fixed expense cancelled: ${data.description}`, tone: "void" };
+    case "draw.recorded":
+      return {
+        text: es
+          ? `Retiro del dueño · ${m(data.amount)}${data.goal ? ` → ${data.goal}` : ""}`
+          : `Owner withdrawal · ${m(data.amount)}${data.goal ? ` → ${data.goal}` : ""}`,
+        tone: "money",
+      };
+    case "draw.voided":
+      return { text: es ? `Retiro anulado · ${m(data.amount)}` : `Withdrawal voided · ${m(data.amount)}`, tone: "void" };
     case "transaction.voided":
       return { text: es ? `Movimiento anulado · ${m(data.amount)}` : `Movement voided · ${m(data.amount)}`, tone: "void" };
     default:

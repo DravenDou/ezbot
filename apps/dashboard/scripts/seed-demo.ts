@@ -147,6 +147,18 @@ for (const [category, amount, description, day] of [
   await db.execute(`update activity.activity_log set created_at = '${at(day, 10, 0)}'::timestamp at time zone '${TZ}' where data->>'transactionId' = '${tx.id}'`);
 }
 
+// Lo del dueño: un retiro que va a su meta de ahorro, pendientes del día y algo que pidió recordar.
+const drawDay = dayOffset(Math.min(3, Number(today.slice(8)) - 1));
+await finance.createSavingsGoal({ name: "Moto", target: 5000, deadline: `${Number(today.slice(0, 4)) + 1}-03-31` });
+await finance.recordOwnerDraw({ amount: 1200, description: "Sueldo del dueño", goal: "Moto", occurredOn: drawDay });
+await db.execute(`update activity.activity_log set created_at = '${at(drawDay, 19, 0)}'::timestamp at time zone '${TZ}' where type = 'draw.recorded'`);
+const { assistant } = core;
+await assistant.addNote({ text: "Llamar a Ferrosur por el pedido de cemento", dueOn: today, dueTime: "16:00", remind: false });
+await assistant.addNote({ text: "Pagar la patente municipal", dueOn: dayOffset(1) });
+await assistant.addNote({ text: "Revisar el stock de pinturas", recurrence: { freq: "weekly", weekdays: [1] } });
+await assistant.addNote({ text: "Recoger a Sofía del colegio", scope: "personal", dueOn: today, dueTime: "17:30", remind: false });
+await assistant.remember({ text: "Los sábados cierro a las 14:00." });
+
 // Historia coherente en el feed: la configuración inicial al comienzo y cada alerta de stock
 // a la hora de la venta que la provocó.
 await db.execute(`update activity.activity_log set created_at = '${at(dayOffset(14), 8, 0)}'::timestamp at time zone '${TZ}' + (id || ' seconds')::interval
