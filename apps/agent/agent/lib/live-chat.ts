@@ -4,6 +4,7 @@ import type { TelegramChannelEvents, TelegramFetch, TelegramHandle } from "eve/c
 import { keepReply } from "./history.ts";
 import { locale, t } from "./locale.ts";
 import { plainText, richMarkdown } from "./markdown.ts";
+import { WRITE_TOOLS } from "./tool-kinds.ts";
 
 /**
  * Chat "vivo" sobre los eventos del canal de eve:
@@ -43,29 +44,6 @@ let richDrafts = true;
 let drafts = true;
 
 const DRAFT_INTERVAL_MS = 450;
-
-/** Herramientas que cambian datos: si alguna termina bien, el mensaje del usuario recibe 👍. */
-const WRITE_TOOLS = new Set([
-  "record_sale",
-  "void_sale",
-  "record_purchase",
-  "void_purchase",
-  "record_transaction",
-  "void_transaction",
-  "create_products",
-  "add_product_variants",
-  "update_product",
-  "update_variant",
-  "adjust_stock",
-  "apply_business_template",
-  "create_category",
-  "update_category",
-  "add_custom_field",
-  "add_field_option",
-  "add_list_value",
-  "set_module",
-  "update_business_settings",
-]);
 
 function toolStatus(name: string): string {
   const labels: Record<string, [string, string]> = {

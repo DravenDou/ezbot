@@ -101,6 +101,7 @@ const update_savings_goal = defineTool({
 });
 
 const tools = { record_owner_draw, void_owner_draw, owner_money, create_savings_goal, move_savings, update_savings_goal };
+export type OwnerTools = typeof tools;
 
 export default defineDynamic(async () => {
   const config = await core().setup.getBusiness();

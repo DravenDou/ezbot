@@ -220,6 +220,8 @@ const configuredTools = {
   set_module,
 };
 
+export type SetupTools = typeof onboardingTools & typeof configuredTools;
+
 /** Sin configurar: solo onboarding. Configurado: herramientas de personalización. */
 export default defineDynamic(async () => {
   const configured = await core().setup.getBusiness();

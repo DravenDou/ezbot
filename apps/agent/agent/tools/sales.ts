@@ -55,6 +55,7 @@ const list_recent_sales = defineTool({
 });
 
 const tools = { record_sale, void_sale, sales_report, list_recent_sales };
+export type SalesTools = typeof tools;
 
 export default defineDynamic(async () => {
   const config = await core().setup.getBusiness();

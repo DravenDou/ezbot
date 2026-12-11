@@ -359,7 +359,10 @@ try {
 
   // Asistente personal: pendientes con aviso, memoria, documentos, retiros y metas
   {
+    const noteAt = Date.now();
     const added = await say('mock: add_note {"text":"Llamar a Ferrosur","dueTime":"23:59"}');
+    const liked = await waitFor((c) => c.method === "setMessageReaction" && c.body.reaction?.[0]?.emoji === "👍", noteAt, 5000);
+    check("saving a to-do marks the message with 👍", Boolean(liked), JSON.stringify(calls.filter((c) => c.at >= noteAt && c.method === "setMessageReaction").map((c) => c.body)));
     check("add_note saves a task with a reminder", /"number":1/.test(added) && /"remind":true/.test(added) && /"dueTime":"23:59"/.test(added), added);
     const today = await say('mock: list_notes {"view":"today"}');
     check("list_notes shows today's tasks", /Llamar a Ferrosur/.test(today), today);

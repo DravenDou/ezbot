@@ -51,5 +51,6 @@ const forget_history = defineTool({
 });
 
 const tools = { search_history, forget_history };
+export type HistoryTools = typeof tools;
 
 export default defineDynamic(async () => ((await core().setup.getBusiness()) ? tools : null));

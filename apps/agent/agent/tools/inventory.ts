@@ -353,6 +353,7 @@ const tools = {
   preview_price_change,
   apply_price_change,
 };
+export type InventoryTools = typeof tools;
 
 /** Solo si el módulo de inventario está activo. */
 export default defineDynamic(async () => {

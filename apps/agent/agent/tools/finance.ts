@@ -125,6 +125,7 @@ const tools = {
   list_recurring_expenses,
   cancel_recurring_expense,
 };
+export type FinanceTools = typeof tools;
 
 export default defineDynamic(async () => {
   const config = await core().setup.getBusiness();

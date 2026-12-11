@@ -99,9 +99,11 @@ const business_insights = defineTool({
   },
 });
 
+const tools = { business_insights, show_chart, open_quick_sale, pin_live_panel };
+export type VisualTools = typeof tools;
+
 export default defineDynamic(async (): Promise<DynamicToolResult> => {
   const config = await core().setup.getBusiness();
   if (!config) return null;
-  if (!config.modules.includes("sales")) return { business_insights };
-  return { business_insights, show_chart, open_quick_sale, pin_live_panel };
+  return config.modules.includes("sales") ? tools : { business_insights };
 });

@@ -73,8 +73,11 @@ const prepare_supplier_orders = defineTool({
   },
 });
 
+const tools = { export_excel, prepare_supplier_orders };
+export type ReportTools = typeof tools;
+
 export default defineDynamic(async (): Promise<DynamicToolResult> => {
   const config = await core().setup.getBusiness();
   if (!config) return null;
-  return config.modules.includes("inventory") ? { export_excel, prepare_supplier_orders } : { export_excel };
+  return config.modules.includes("inventory") ? tools : { export_excel };
 });

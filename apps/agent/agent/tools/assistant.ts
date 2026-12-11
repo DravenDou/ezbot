@@ -147,5 +147,6 @@ const delete_document = defineTool({
 });
 
 const tools = { add_note, list_notes, update_note, save_document, find_documents, send_document, delete_document };
+export type AssistantTools = typeof tools;
 
 export default defineDynamic(async () => ((await core().setup.getBusiness()) ? tools : null));
