@@ -6,7 +6,7 @@ import { activityLog } from "./schema.ts";
 /** Canal de LISTEN/NOTIFY que escucha el dashboard. */
 export const ACTIVITY_CHANNEL = "eveproy_activity";
 
-/** NOTIFY tiene un límite de 8000 bytes: si el evento es grande, se manda solo la referencia. */
+/** NOTIFY tiene un límite de 8000 bytes: si el evento es grande, se manda sin sus datos. */
 const MAX_NOTIFY_BYTES = 7000;
 
 export type ActivityEntry = {
@@ -14,6 +14,8 @@ export type ActivityEntry = {
   type: string;
   data: Record<string, unknown>;
   createdAt: string;
+  /** Solo en el aviso en vivo: el evento era muy grande y llegó sin `data`. */
+  truncated?: true;
 };
 
 type Deps = { db: Db; bus: EventBus };
@@ -32,7 +34,8 @@ export function createActivityModule({ db, bus }: Deps) {
         .returning();
       const entry: ActivityEntry = { id: row!.id, type: row!.type, data: row!.data, createdAt: row!.createdAt.toISOString() };
       let payload = JSON.stringify(entry);
-      if (Buffer.byteLength(payload) > MAX_NOTIFY_BYTES) payload = JSON.stringify({ id: entry.id, type: entry.type, truncated: true });
+      // Recortado conserva la forma de ActivityEntry (con su fecha): quien lo recibe no tiene un caso aparte.
+      if (Buffer.byteLength(payload) > MAX_NOTIFY_BYTES) payload = JSON.stringify({ ...entry, data: {}, truncated: true } satisfies ActivityEntry);
       await tx.execute(sql`select pg_notify(${ACTIVITY_CHANNEL}, ${payload})`);
     });
   }

@@ -8,7 +8,7 @@ const core = useCore();
 
 const hardwareEs = { type: "hardware_store", locale: "es", currency: "USD", timezone: "America/La_Paz" } as const;
 
-type Notice = { channel: string; payload: { id: number; type: string; data?: Record<string, unknown>; truncated?: boolean } };
+type Notice = { channel: string; payload: { id: number; type: string; data?: Record<string, unknown>; createdAt?: string; truncated?: boolean } };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -214,7 +214,7 @@ describe("pg_notify on the activity channel", () => {
     });
   });
 
-  it("an event too big for NOTIFY (8000 bytes) is announced by reference, with the full data kept in the feed", async () => {
+  it("an event too big for NOTIFY (8000 bytes) is announced without its data but with its date, and the full data stays in the feed", async () => {
     await withListener(async (notices) => {
       await setupHardwareStore(core);
       const longName = `Clavo galvanizado de alta resistencia ${"x".repeat(250)}`;
@@ -226,7 +226,9 @@ describe("pg_notify on the activity channel", () => {
 
       await waitFor(() => notices.some((n) => n.payload.type === "sale.created"));
       const notice = notices.find((n) => n.payload.type === "sale.created")!;
-      expect(notice.payload).toEqual({ id: expect.any(Number), type: "sale.created", truncated: true });
+      // Misma forma que un aviso normal (el dashboard ordena por fecha): solo sin los datos.
+      expect(notice.payload).toEqual({ id: expect.any(Number), type: "sale.created", data: {}, createdAt: expect.any(String), truncated: true });
+      expect(Number.isNaN(Date.parse(notice.payload.createdAt!))).toBe(false);
 
       const row = (await core.activity.listRecent({ limit: 50 })).find((e) => e.type === "sale.created");
       expect(row?.data).toMatchObject({ saleId: sale.id, number: 1 });

@@ -1,9 +1,24 @@
 "use client";
 
+import type { ActivityEntry } from "@eveproy/core";
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
-export type ActivityEvent = { id: number; type: string; data: Record<string, unknown>; createdAt: string; truncated?: boolean };
+export type ActivityEvent = ActivityEntry;
+
+/** Lo que llega por el canal en vivo se valida antes de entrar al feed: un aviso mal formado se ignora en vez de romperlo. */
+function parseActivity(raw: string): ActivityEvent | null {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null) return null;
+    const { id, type, data, createdAt, truncated } = value as Record<string, unknown>;
+    if (typeof id !== "number" || typeof type !== "string" || typeof createdAt !== "string") return null;
+    const fields = typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
+    return { id, type, data: fields, createdAt, ...(truncated === true ? { truncated: true as const } : {}) };
+  } catch {
+    return null;
+  }
+}
 type LiveState = { status: "connecting" | "live" | "offline"; events: ActivityEvent[] };
 
 const LiveContext = createContext<LiveState>({ status: "connecting", events: [] });
@@ -23,12 +38,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     source.onopen = () => setState((s) => ({ ...s, status: "live" }));
     source.onerror = () => setState((s) => ({ ...s, status: source.readyState === EventSource.CLOSED ? "offline" : "connecting" }));
     source.addEventListener("activity", (message) => {
-      let event: ActivityEvent;
-      try {
-        event = JSON.parse((message as MessageEvent<string>).data) as ActivityEvent;
-      } catch {
-        return;
-      }
+      const event = parseActivity((message as MessageEvent<string>).data);
+      if (!event) return;
       setState((s) => ({ ...s, events: [event, ...s.events.filter((e) => e.id !== event.id)].slice(0, 100) }));
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
       // Varias escrituras de una misma operación llegan juntas: un solo refresh.
