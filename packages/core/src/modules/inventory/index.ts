@@ -12,6 +12,7 @@ export {
   type PriceChangeInput,
   type PriceChangeLine,
   type PriceChangePlan,
+  type ApprovedPriceLine,
   computePrice,
 } from "./service.ts";
 export * as inventoryTables from "./schema.ts";

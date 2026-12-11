@@ -103,6 +103,18 @@ export type PriceChangePlan = {
   unchanged: number;
 };
 
+/** Lo que el dueño vio y aprobó: cada variante con su precio de antes y el nuevo. */
+export type ApprovedPriceLine = Pick<PriceChangeLine, "variantId" | "oldPrice" | "newPrice">;
+
+function matchesApproved(plan: PriceChangePlan, approved: readonly ApprovedPriceLine[]): boolean {
+  if (plan.lines.length !== approved.length) return false;
+  const byVariant = new Map(approved.map((line) => [line.variantId, line]));
+  return plan.lines.every((line) => {
+    const seen = byVariant.get(line.variantId);
+    return seen !== undefined && seen.oldPrice === line.oldPrice && seen.newPrice === line.newPrice;
+  });
+}
+
 /** Aplica el cambio a un precio. null si no se puede (falta la base) o el resultado no es positivo. */
 export function computePrice(base: number, change: Pick<PriceChangeInput, "percent" | "amount" | "roundTo">): number | null {
   let price = base * (1 + (change.percent ?? 0) / 100) + (change.amount ?? 0);
@@ -686,7 +698,11 @@ export function createInventoryModule({ db, bus, setup }: Deps) {
   }
 
   /** Calcula el cambio de precios sin guardarlo (para mostrarlo antes de aplicarlo). */
-  async function planPriceChange(input: PriceChangeInput, tx: DbOrTx = db): Promise<PriceChangePlan> {
+  /**
+   * Calcula el cambio sin guardarlo. Con `lock`, bloquea las variantes antes de leer sus precios (en orden de id,
+   * como las ventas, para no cruzarse con ellas): otro cambio simultáneo espera y después calcula sobre los precios ya cambiados.
+   */
+  async function planPriceChange(input: PriceChangeInput, tx: DbOrTx = db, lock = false): Promise<PriceChangePlan> {
     if (!input.percent && !input.amount && !input.roundTo) throw new DomainError("VALIDATION", "Give a percent, an amount or a rounding step.");
     if (input.roundTo !== undefined && input.roundTo !== null && !(input.roundTo > 0)) throw new DomainError("VALIDATION", "roundTo must be positive.");
     const basis = input.basis ?? "price";
@@ -699,18 +715,21 @@ export function createInventoryModule({ db, bus, setup }: Deps) {
       productIds = productIds ? productIds.filter((id) => ids.includes(id)) : ids;
       if (productIds.length === 0) throw new DomainError("NOT_FOUND", "No products match that name.", { query: input.query });
     }
+    const where = and(
+      eq(products.archived, false),
+      category ? eq(products.categoryId, category.id) : undefined,
+      productIds ? inArray(products.id, productIds) : undefined,
+      input.variantIds?.length ? inArray(variants.id, input.variantIds) : undefined,
+    );
+    if (lock) {
+      const matching = tx.select({ id: variants.id }).from(variants).innerJoin(products, eq(products.id, variants.productId)).where(where);
+      await tx.select({ id: variants.id }).from(variants).where(inArray(variants.id, matching)).orderBy(asc(variants.id)).for("update");
+    }
     const rows = await tx
       .select({ id: variants.id, product: products.name, label: variants.label, price: variants.price, cost: variants.cost })
       .from(variants)
       .innerJoin(products, eq(products.id, variants.productId))
-      .where(
-        and(
-          eq(products.archived, false),
-          category ? eq(products.categoryId, category.id) : undefined,
-          productIds ? inArray(products.id, productIds) : undefined,
-          input.variantIds?.length ? inArray(variants.id, input.variantIds) : undefined,
-        ),
-      )
+      .where(where)
       .orderBy(asc(products.name), asc(variants.label));
     const plan: PriceChangePlan = { lines: [], skipped: [], unchanged: 0 };
     for (const r of rows) {
@@ -736,16 +755,19 @@ export function createInventoryModule({ db, bus, setup }: Deps) {
     return plan;
   }
 
-  /** Aplica el cambio de precios de una vez: todo o nada. */
-  async function applyPriceChange(input: PriceChangeInput, outerTx?: Tx): Promise<PriceChangePlan> {
+  /**
+   * Aplica el cambio de precios de una vez: todo o nada.
+   * Con `approved` (lo que el dueño vio en los botones), solo se aplica si el cálculo de ahora da exactamente eso;
+   * si algún precio cambió mientras la aprobación esperaba, no cambia nada y devuelve STALE.
+   */
+  async function applyPriceChange(input: PriceChangeInput, approved?: readonly ApprovedPriceLine[], outerTx?: Tx): Promise<PriceChangePlan> {
     return inTx(db, outerTx, async (tx) => {
       await setup.requireModule("inventory", tx);
-      const plan = await planPriceChange(input, tx);
+      const plan = await planPriceChange(input, tx, true);
+      if (approved && !matchesApproved(plan, approved)) {
+        throw new DomainError("STALE", "Prices changed after the user approved this change. Nothing was changed; show the new preview and ask again.");
+      }
       if (plan.lines.length === 0) return plan;
-      await lockVariants(
-        tx,
-        plan.lines.map((l) => l.variantId),
-      );
       for (const line of plan.lines) await tx.update(variants).set({ price: money(line.newPrice) }).where(eq(variants.id, line.variantId));
       await bus.publish(tx, "prices.changed", {
         count: plan.lines.length,

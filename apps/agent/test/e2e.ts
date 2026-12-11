@@ -190,8 +190,8 @@ async function say(text: string): Promise<string> {
   return (await nextFinal(since))?.body.text ?? "(no reply)";
 }
 
-/** Envía un mensaje cuya herramienta pide aprobación, pulsa "Approve" y devuelve el resultado. */
-async function sayAndApprove(text: string): Promise<{ prompt: string; result: string }> {
+/** Envía un mensaje cuya herramienta pide aprobación, pulsa "Approve" y devuelve el resultado. `between` corre antes de pulsar. */
+async function sayAndApprove(text: string, between?: () => Promise<unknown>): Promise<{ prompt: string; result: string }> {
   const since = Date.now();
   await post(message(OWNER, { text }));
   const ask = await waitFor((c) => isApproval(c) || (isFinal(c) && !repeated(c)), since);
@@ -199,6 +199,7 @@ async function sayAndApprove(text: string): Promise<{ prompt: string; result: st
     ?.flat()
     .find((b) => /approve|aprobar/i.test(b.text));
   if (!button) return { prompt: "(no approval)", result: ask?.body.text ?? "(no reply)" };
+  await between?.();
   const approvedAt = Date.now();
   await post({
     callback_query: {
@@ -329,6 +330,21 @@ try {
     check("price change preview does not save", /"changes":1/.test(preview) && /"newPrice":49\.5/.test(preview), preview);
     const { prompt, result } = await sayAndApprove('mock: apply_price_change {"category":"Herramientas manuales","percent":10,"roundTo":0.5}');
     check("price change asks first and applies", /\+10%/.test(prompt) && /"changed":1/.test(result), `${prompt} | ${result}`);
+    // Si el precio cambia mientras la aprobación espera, no se pisa: se aplica solo lo que el dueño vio.
+    const db = new pg.Client({ connectionString: DB_URL });
+    await db.connect();
+    let edited: string | undefined;
+    const stale = await sayAndApprove('mock: apply_price_change {"category":"Herramientas manuales","percent":10}', async () => {
+      edited = (await db.query("update inventory.variants set price = 50 where price = 49.5 returning id")).rows[0]?.id;
+    });
+    const kept = edited ? (await db.query("select price::float as p from inventory.variants where id = $1", [edited])).rows[0]?.p : null;
+    check(
+      "a price that changed while the approval waited is not overwritten",
+      /49[.,]50\s*→\s*\D*54[.,]45/.test(stale.prompt) && /"code":"STALE"/.test(stale.result) && kept === 50,
+      `${stale.prompt} | ${stale.result} | price ${kept}`,
+    );
+    if (edited) await db.query("update inventory.variants set price = 49.5 where id = $1", [edited]);
+    await db.end();
     const fixed = await sayAndApprove('mock: add_recurring_expense {"description":"Alquiler del local","amount":2500,"category":"Alquiler","dayOfMonth":5}');
     check("fixed expense is set up after approval", /Alquiler del local/.test(fixed.prompt) && /"nextOn":"\d{4}-\d{2}-05"/.test(fixed.result), `${fixed.prompt} | ${fixed.result}`);
     const since = Date.now();

@@ -116,6 +116,30 @@ describe("bulk price changes", () => {
     expect(plan.skipped).toEqual([{ product: "Alicate", variant: null, reason: "no_cost" }]);
   });
 
+  it("applies only what the user approved: if a price changed while the approval waited, nothing changes", async () => {
+    await setupHardwareStore(core);
+    const hammer = await product("Martillo", { price: 65 });
+    const pliers = await product("Alicate", { price: 48 });
+    const change = { category: "Herramientas manuales", percent: 10, roundTo: 0.5 };
+    const approved = (await core.inventory.planPriceChange(change)).lines;
+
+    await core.inventory.updateVariant(hammer, { price: 70 });
+    await expect(core.inventory.applyPriceChange(change, approved)).rejects.toMatchObject({ code: "STALE" });
+    expect((await core.inventory.getVariant(hammer)).variant.price).toBe(70);
+    expect((await core.inventory.getVariant(pliers)).variant.price).toBe(48);
+
+    const fresh = (await core.inventory.planPriceChange(change)).lines;
+    expect((await core.inventory.applyPriceChange(change, fresh)).lines).toHaveLength(2);
+    expect((await core.inventory.getVariant(hammer)).variant.price).toBe(77);
+  });
+
+  it("nothing to change when asked means nothing changes later, even if there is something by then", async () => {
+    await setupHardwareStore(core);
+    const hammer = await product("Martillo", { price: 65 });
+    await expect(core.inventory.applyPriceChange({ query: "Martillo", amount: 5 }, [])).rejects.toMatchObject({ code: "STALE" });
+    expect((await core.inventory.getVariant(hammer)).variant.price).toBe(65);
+  });
+
   it("refuses a change with nothing to do", async () => {
     await setupHardwareStore(core);
     await expect(core.inventory.planPriceChange({})).rejects.toBeInstanceOf(DomainError);

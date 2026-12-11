@@ -10,7 +10,9 @@ export type DomainErrorCode =
   | "VALIDATION"
   | "INSUFFICIENT_STOCK"
   | "DUPLICATE"
-  | "ALREADY_VOIDED";
+  | "ALREADY_VOIDED"
+  /** Los datos cambiaron después de que el usuario aprobó: no se aplicó nada. */
+  | "STALE";
 
 export class DomainError extends Error {
   readonly code: DomainErrorCode;

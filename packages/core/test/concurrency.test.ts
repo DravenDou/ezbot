@@ -237,3 +237,49 @@ describe("races on records that must stay unique", () => {
     expect(outcomes(results)).toEqual({ fulfilled: 1, rejectedCodes: ["DUPLICATE"] });
   });
 });
+
+describe("racing bulk price changes", () => {
+  it("two +10% changes at the same time both count: 100 ends at 121, not 110", async () => {
+    await setupHardwareStore(core);
+    const product = await core.inventory.createProduct({ name: "Martillo", category: "Herramientas manuales", unit: "unidad", price: 100, stock: 5 });
+    const variantId = product.variants[0]!.id;
+    const change = { query: "Martillo", percent: 10 };
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let firstDone!: () => void;
+    const firstHasChanged = new Promise<void>((resolve) => {
+      firstDone = resolve;
+    });
+    const first = core.db.transaction(async (tx) => {
+      await core.inventory.applyPriceChange(change, undefined, tx);
+      firstDone();
+      await gate;
+    });
+    // El segundo arranca cuando el primero ya cambió el precio (sin confirmar): tiene que esperar y calcular sobre 110.
+    await Promise.race([firstHasChanged, first]);
+    const second = core.inventory.applyPriceChange(change);
+
+    await waitUntilSomeoneIsBlocked();
+    release();
+    const results = await Promise.allSettled([first, second]);
+
+    expect(outcomes(results)).toEqual({ fulfilled: 2, rejectedCodes: [] });
+    expect((await core.inventory.getVariant(variantId)).variant.price).toBe(121);
+  });
+
+  it("two approvals of the same change at the same time: one applies, the other finds the prices changed and does nothing", async () => {
+    await setupHardwareStore(core);
+    const product = await core.inventory.createProduct({ name: "Martillo", category: "Herramientas manuales", unit: "unidad", price: 100, stock: 5 });
+    const variantId = product.variants[0]!.id;
+    const change = { query: "Martillo", percent: 10 };
+    const approved = (await core.inventory.planPriceChange(change)).lines;
+
+    const results = await Promise.allSettled([core.inventory.applyPriceChange(change, approved), core.inventory.applyPriceChange(change, approved)]);
+
+    expect(outcomes(results)).toEqual({ fulfilled: 1, rejectedCodes: ["STALE"] });
+    expect((await core.inventory.getVariant(variantId)).variant.price).toBe(110);
+  });
+});

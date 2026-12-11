@@ -1,4 +1,4 @@
-import type { ProductView } from "@eveproy/core";
+import { isDomainError, type ApprovedPriceLine, type ProductView } from "@eveproy/core";
 import { defineDynamic, defineTool } from "eve/tools";
 import { always } from "eve/tools/approval";
 import { z } from "zod";
@@ -267,8 +267,19 @@ function describeChange(input: PriceChange): string {
   return `${parts.join(", ")} · ${scope}`;
 }
 
-/** Lo que se va a cambiar, calculado en la política de aprobación y mostrado en los botones (por id de llamada). */
-const pricePreviews = new Map<string, string>();
+/**
+ * Lo que la política de aprobación calculó para cada llamada (por id): el texto de los botones y las líneas que el dueño
+ * vio. Al ejecutar se aplican solo esas líneas; `lines: []` significa "no se pidió aprobación porque no había nada que
+ * cambiar", así que si ahora sí hay algo, no se aplica.
+ */
+const priceApprovals = new Map<string, { text?: string; lines: ApprovedPriceLine[] }>();
+
+function rememberApproval(callId: string, approval: { text?: string; lines: ApprovedPriceLine[] }) {
+  // eve vuelve a evaluar la política al reanudar la llamada: vale lo primero que se calculó, que es lo que vio el dueño.
+  if (priceApprovals.has(callId)) return;
+  priceApprovals.set(callId, approval);
+  if (priceApprovals.size > 50) priceApprovals.delete(priceApprovals.keys().next().value!);
+}
 
 function previewText(lines: { product: string; variant: string | null; oldPrice: number | null; newPrice: number }[]): string {
   const shown = lines.slice(0, 15).map((l) => `• ${l.product}${l.variant ? ` ${l.variant}` : ""}: ${l.oldPrice === null ? "—" : money(l.oldPrice)} → ${money(l.newPrice)}`);
@@ -293,28 +304,35 @@ const apply_price_change = defineTool({
     "Change many prices at once: raise or lower them by a percent or an amount, set them as a margin over cost, or round them, for a category, part of a name, chosen products or the whole catalog. The approval buttons show the user each old and new price, so call it directly without asking first. All prices change at once, or none.",
   inputSchema: priceChange,
   approval: {
-    // Calcula el cambio antes de preguntar: los botones muestran cada precio. Si no hay nada que cambiar
-    // (o el pedido no es válido), no pregunta: la herramienta corre y devuelve el motivo.
+    // Calcula el cambio antes de preguntar: los botones muestran cada precio. Si no hay nada que cambiar o el pedido
+    // no es válido, no pregunta: la herramienta corre, no cambia nada y devuelve el motivo. Cualquier otro fallo
+    // (la base no respondió, por ejemplo) pide aprobación igual: ante la duda, se pregunta.
     request: async (ctx) => {
       try {
         const plan = await core().inventory.planPriceChange((ctx.toolInput ?? {}) as PriceChange);
-        if (plan.lines.length === 0) return "not-applicable";
-        pricePreviews.set(ctx.callId, previewText(plan.lines));
-        if (pricePreviews.size > 50) pricePreviews.delete(pricePreviews.keys().next().value!);
+        if (plan.lines.length === 0) {
+          rememberApproval(ctx.callId, { lines: [] });
+          return "not-applicable";
+        }
+        rememberApproval(ctx.callId, { text: previewText(plan.lines), lines: plan.lines });
         return "user-approval";
-      } catch {
+      } catch (error) {
+        if (!isDomainError(error)) return "user-approval";
+        rememberApproval(ctx.callId, { lines: [] });
         return "not-applicable";
       }
     },
     prompt: ({ input, callId }) => {
       const head = t(`¿Cambio estos precios? (${describeChange(input)})`, `Change these prices? (${describeChange(input)})`);
-      const preview = pricePreviews.get(callId);
+      const preview = priceApprovals.get(callId)?.text;
       return preview ? `${head}\n${preview}` : head;
     },
   },
-  async execute(input) {
+  async execute(input, ctx) {
+    const approved = priceApprovals.get(ctx.callId)?.lines;
+    priceApprovals.delete(ctx.callId);
     return run(async () => {
-      const plan = await core().inventory.applyPriceChange(input);
+      const plan = await core().inventory.applyPriceChange(input, approved);
       return { changed: plan.lines.length, lines: plan.lines.slice(0, 40), skipped: plan.skipped.length };
     });
   },
